@@ -9,6 +9,7 @@ const read = (...parts) => fs.readFileSync(path.join(root, ...parts), 'utf8');
 const exists = (...parts) => fs.existsSync(path.join(root, ...parts));
 
 const EXPECTED_OWNER_HREFS = [
+  '/home',
   '/menu',
   '/stock',
   '/sales',
@@ -44,36 +45,38 @@ main().catch((error) => {
 });
 
 async function main() {
-  assert.match(read('app', 'page.tsx'), /redirect\('\/menu'\)/, 'root must land on Menu');
+  assert.match(read('app', 'page.tsx'), /redirect\('\/home'\)/, 'root must land on Home');
+  assert.match(
+    read('components', 'home-screen.tsx'),
+    /router\.replace\('\/menu'\)/,
+    'Home is owner-only: other roles must be sent to Menu',
+  );
 
   for (const route of ['cashier', 'cart', 'checkout', 'tender', 'new-sale']) {
     assert.ok(!exists('app', '(backoffice)', route), `no ${route} route`);
   }
 
-  const navModule = await import(
-    pathToFileURL(path.join(root, 'lib', 'back-office-nav.ts')).href
-  );
-  const {
-    BACK_OFFICE_NAV_GROUPS,
-    navigationGroupsForRole,
-    navigationItemsForRole,
-  } = navModule;
+  const navModule = await import(pathToFileURL(path.join(root, 'lib', 'back-office-nav.ts')).href);
+  const { BACK_OFFICE_NAV_GROUPS, navigationGroupsForRole, navigationItemsForRole } = navModule;
 
   assert.equal(
     BACK_OFFICE_NAV_GROUPS.length,
     new Set(BACK_OFFICE_NAV_GROUPS.map((group) => group.label)).size,
     'navigation group labels must be unique',
   );
-  assert.ok(BACK_OFFICE_NAV_GROUPS.every((group) => group.items.length > 0), 'empty nav group');
+  assert.ok(
+    BACK_OFFICE_NAV_GROUPS.every((group) => group.items.length > 0),
+    'empty nav group',
+  );
 
   const ownerItems = navigationItemsForRole('OWNER');
   const ownerHrefs = ownerItems.map((item) => item.href);
   assert.deepEqual(
     [...ownerHrefs].sort(),
     [...EXPECTED_OWNER_HREFS].sort(),
-    'owner navigation must expose all 15 back-office destinations',
+    'owner navigation must expose all 16 back-office destinations',
   );
-  assert.equal(ownerHrefs.length, 15, 'owner navigation must contain exactly 15 destinations');
+  assert.equal(ownerHrefs.length, 16, 'owner navigation must contain exactly 16 destinations');
   assert.equal(new Set(ownerHrefs).size, ownerHrefs.length, 'owner destinations must be unique');
   assert.equal(
     new Set(ownerItems.map((item) => item.label)).size,
@@ -115,7 +118,7 @@ async function main() {
   assert.equal(new Set(cashierHrefs).size, cashierHrefs.length, 'cashier destinations unique');
 
   const ownerOnlyHrefs = EXPECTED_OWNER_HREFS.filter((href) => !cashierHrefs.includes(href));
-  assert.equal(ownerOnlyHrefs.length, 8, 'expected eight owner-only destinations');
+  assert.equal(ownerOnlyHrefs.length, 9, 'expected nine owner-only destinations');
 
   for (const item of ownerItems) {
     const cashierVisible = cashierHrefs.includes(item.href);
@@ -158,10 +161,23 @@ async function main() {
   assert.match(nav, /overflow-x-auto/, 'mobile navigation needs its own scroll container');
   assert.match(nav, /shrink-0/, 'mobile navigation items must not collapse');
 
-  const layout = read('app', '(backoffice)', 'layout.tsx');
-  assert.match(layout, /flex-col md:flex-row/, 'shell must stack below the desktop breakpoint');
-  assert.match(layout, /md:w-\[var\(--pos-sidebar\)\]/, 'desktop sidebar width token missing');
-  assert.match(layout, /min-w-0 flex-1/, 'main region must be allowed to shrink');
+  const topNav = read('components', 'top-nav.tsx');
+  assert.match(topNav, /navigationGroupsForRole\(/, 'top menu must derive destinations by role');
+  assert.match(topNav, /aria-label="Back office"/, 'top menu must be the Back office navigation');
+  assert.match(
+    topNav,
+    /aria-current=\{active \? 'page' : undefined\}/,
+    'top menu selected state missing',
+  );
+  assert.match(topNav, /overflow-x-auto/, 'top menu pages need their own scroll container');
+
+  const shell = read('components', 'back-office-shell.tsx');
+  assert.match(shell, /flex-col md:flex-row/, 'shell must stack below the desktop breakpoint');
+  assert.match(shell, /md:w-\[var\(--pos-sidebar\)\]/, 'desktop sidebar width token missing');
+  assert.match(shell, /min-w-0 flex-1/, 'main region must be allowed to shrink');
+  assert.match(shell, /navPosition/, 'shell must honour the top or left menu preference');
+  assert.match(shell, /<TopNav \/>/, 'shell must render the top menu');
+  assert.match(shell, /<SidebarNav \/>/, 'shell must render the left menu');
 
   const sales = read('components', 'sales-screen.tsx');
   assert.match(sales, /overflow-x-auto/, 'sales table needs an internal scroll container');
@@ -178,11 +194,15 @@ async function main() {
   assert.match(settings, /role="alert"/, 'settings failure state needs an alert region');
   const printers = read('components', 'printers-screen.tsx');
   assert.match(printers, /Try again/, 'printers failure state needs a retry action');
-  assert.match(printers, /serviceQuery\.data\.receiptHeader|receiptHeader/, 'receipt identity missing');
+  assert.match(
+    printers,
+    /serviceQuery\.data\.receiptHeader|receiptHeader/,
+    'receipt identity missing',
+  );
 
   const ownerOnly = ownerOnlyHrefs.join(', ');
   console.log(
-    `Back-office shell source checks passed: menu landing, 15 owner destinations exactly once, 7 cashier destinations with no owner-only route, ${ownerOnly} owner-only, selected nav state, responsive shell, retry states, page wrappers delegating to screens, no cashier-flow routes or links.`,
+    `Back-office shell source checks passed: home landing, 16 owner destinations exactly once, 7 cashier destinations with no owner-only route, ${ownerOnly} owner-only, selected nav state in top and left menus, responsive shell, retry states, page wrappers delegating to screens, no cashier-flow routes or links.`,
   );
 }
 

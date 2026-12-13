@@ -1,52 +1,48 @@
 # Modern POS design system
 
-Version: Counter collection 0.3. Scope: the local `prototype.html` design candidate, not an approved production component library. Start here when extending this design. See [DESIGN_REVIEW.md](DESIGN_REVIEW.md) for source requirements and verification limitations.
+Version: MingPOS Hybrid 1.0 (committed web back-office token system). Source of truth for web tokens: `apps/web/app/globals.css`. See [DESIGN_REVIEW.md](DESIGN_REVIEW.md) for historical prototype notes.
 
 ## 1. Product principles
 
 A calm, fast workspace for everyday sales. Keep menu records scannable and stock/report information readable. Cashier cart and checkout belong exclusively to the Flutter mobile app. Back-office pages prioritize readable records and clear status over decoration.
 
-Use warm neutral surfaces, ink navigation, and terracotta for primary actions. Semantic success, warning, and danger colors communicate status with text. Keep promotional copy out of error messages and financial actions. Use direct labels: “Edit”, “Adjust”, “Save settings”, “Continue to payment”.
+Use warm stone neutrals in light mode, soft warm-charcoal neutrals in dark mode, and one calm primary accent (`sage` default, with `slate`, `clay`, and `plum` options on `<html data-accent>`). Reserve red (`--pos-logo`) for the logo mark only. Semantic success, warning, and danger colors communicate status with text. Keep promotional copy out of error messages and financial actions. Use direct labels: “Edit”, “Adjust”, “Save settings”, “Continue to payment”.
 
 ## 2. Source of truth and file map
 
 | Source | Responsibility |
 | --- | --- |
-| `prototype.html`, `<style id="warm-counter-design">` | Current visual overrides, palette, layouts, and action-column fix |
-| Earlier inline style blocks | Shared foundations, accessibility, mobile table layout, and 200% text behavior still used by the prototype |
-| `iconSet`, `icon()`, `productIcon()` | Inline SVG icons; no remote asset dependency |
-| `heading()`, `badge()`, `footer()` | Shared markup |
-| `menuScreen()`, `stockScreen()`, `reportsScreen()`, `printerScreen()` | Screen renderers |
-| `render()`, document event handlers | Navigation, state rendering, and demo interactions |
-| `design-tokens.json` | Portable handoff values and aliases; not loaded by the HTML |
-
-The CSS currently has multiple historical layers. Do not copy only the last style block into a new app: it depends on earlier rules. For production extraction, capture computed component styles, consolidate them, and verify each screen before removing the old layers. Avoid adding another override block for every change; edit the responsible rule in the current design block.
+| `apps/web/app/globals.css` | Canonical MingPOS Hybrid light/dark and accent CSS variables (`--pos-*`), focus rings, and motion rules |
+| `apps/web/lib/theme.tsx` | Theme (`light` / `dark`), accent (`sage` / `slate` / `clay` / `plum`), and layout preference state |
+| `apps/web/components/ui/*` | Shared web primitives (`Button`, `Card`, `Badge`, `Drawer`, `Popover`) |
+| `design-tokens.json` | Portable handoff reference values |
 
 ## 3. Color tokens
 
-Values below are the current semantic CSS variables. Prefer these variables over new hardcoded colors.
+Values below are the canonical semantic CSS variables in `apps/web/app/globals.css`. Prefer these variables over hardcoded colors.
 
-| Token | Value | Purpose |
-| --- | --- | --- |
-| `--canvas` | `#F5F3EF` | Page background |
-| `--surface` | `#FFFFFF` | Cards, forms, dialogs |
-| `--surface-muted` | `#ECE9E3` | Neutral status and tracks |
-| `--surface-tint` | `#FAF9F6` | Table headers and order totals |
-| `--text` | `#242925` | Primary text |
-| `--muted` | `#64685F` | Secondary text on light surfaces |
-| `--border` | `#DDDCD4` | Subtle separators and containers |
-| `--control-border` | `#8A8C80` | Input boundaries |
-| `--accent` | `#A74327` | Primary action, focus, selected control |
-| `--accent-hover` | `#87341D` | Primary hover/pressed state |
-| `--soft` | `#F7E8DE` | Accent-tinted selection surface |
-| `--ink` | `#232E29` | Navigation and lead report metric |
-| `--ink-muted` | `#B7C1B9` | Secondary navigation text |
-| `--danger` / `--danger-soft` | `#A12D32` / `#FAE9E8` | Errors, unavailable stock |
-| `--warning` / `--warning-soft` | `#805510` / `#FBF0D9` | Low-stock warning |
-| Success text / background | `#386044` / `#EAF0E7` | Positive badges; currently literal values |
-| Selected navigation background / text | `#F4D9B9` / `#302B22` | Current navigation item; currently literal values |
+| Token | Light | Dark | Purpose |
+| --- | --- | --- | --- |
+| `--pos-canvas` | `#f6f4ef` | `#262523` | Page background |
+| `--pos-surface` | `#fffdf8` | `#2f2d2a` | Cards, forms, dialogs |
+| `--pos-surface-muted` | `#efebe3` | `#383532` | Neutral status and tracks |
+| `--pos-surface-tint` | `#f9f7f2` | `#34322f` | Table headers and secondary panels |
+| `--pos-text` | `#26231f` | `#ece8e1` | Primary text |
+| `--pos-muted` | `#6b6459` | `#b3ada3` | Secondary text |
+| `--pos-border` | `#e7e2d7` | `#3a3835` | Subtle separators and containers |
+| `--pos-control-border` | `#948e82` | `#7a756e` | Input boundaries (≥ 3:1 WCAG 1.4.11 vs `--pos-surface`) |
+| `--pos-tone` (`sage` default) | `#3d6b60` | `#9cc5b8` | Primary action, focus, selected control |
+| `--pos-tone-hover` | `#335a51` | `#b2d3c8` | Primary hover/pressed state |
+| `--pos-tone-soft` | `#e3ece8` | `rgba(156, 197, 184, 0.14)` | Accent-tinted selection surface |
+| `--pos-on-tone` | `#ffffff` | `#1f2c28` | Text/icons on accent fills |
+| `--pos-ink` | `#fbfaf7` | `#2b2a27` | Sidebar navigation surface |
+| `--pos-nav-text` | `#5c564d` | `#c9c3b9` | Inactive navigation text |
+| `--pos-danger` / `--pos-danger-soft` | `#a3402e` / `#f5e9e3` | `#d99a86` / `rgba(217, 154, 134, 0.14)` | Errors, unavailable stock |
+| `--pos-warning` / `--pos-warning-soft` | `#7a5a1c` / `#f4eddc` | `#d9b46a` / `rgba(217, 180, 106, 0.13)` | Low-stock warning |
+| `--pos-success` / `--pos-success-soft` | `#366b44` / `#e6efe6` | `#8fbf98` / `rgba(143, 191, 152, 0.13)` | Positive status (≥ 4.5:1 WCAG AA) |
+| `--pos-info` / `--pos-info-soft` | `#3f5a7a` / `#e4e9f0` | `#a9c0d9` / `rgba(169, 192, 217, 0.13)` | Informational badges |
 
-Measured contrast: text on canvas 13.35:1; muted on canvas 5.14:1; white on accent 6.04:1; sidebar text `#C4CEC6` on ink 8.69:1. These are individual pair checks, not a complete accessibility audit. Subtle container borders are not suitable replacements for control borders. This is a light theme with dark navigation, not a full dark-mode implementation.
+Subtle container borders (`--pos-border`) are not suitable replacements for control borders (`--pos-control-border`). Input `:focus-visible` retains a transparent `outline` alongside the focus halo so Windows High Contrast (`forced-colors`) remains visible.
 
 ### Token architecture for implementation
 

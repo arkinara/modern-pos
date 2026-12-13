@@ -2,7 +2,8 @@
 
 import type { ApiSchemas } from '@modern-pos/api-client';
 import { useQuery } from '@tanstack/react-query';
-import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 import { api } from './api';
 import { useAuth } from './auth';
 
@@ -14,6 +15,8 @@ interface ActiveOutletValue {
   outletsLoading: boolean;
   outletsError: boolean;
   setOutletId: (outletId: string) => void;
+  retryOutlets: () => void;
+  setFormDirty: (key: symbol, dirty: boolean) => void;
 }
 
 const ActiveOutletContext = createContext<ActiveOutletValue | null>(null);
@@ -21,7 +24,17 @@ const ActiveOutletContext = createContext<ActiveOutletValue | null>(null);
 export function ActiveOutletProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
   const [selected, setSelected] = useState<string | null>(null);
+  const [pendingOutletId, setPendingOutletId] = useState<string | null>(null);
+  const dirtyFormsRef = useRef<Set<symbol>>(new Set());
   const outletIds = useMemo(() => user?.outletIds ?? [], [user?.outletIds]);
+
+  const setFormDirty = useCallback((key: symbol, dirty: boolean) => {
+    if (dirty) {
+      dirtyFormsRef.current.add(key);
+    } else {
+      dirtyFormsRef.current.delete(key);
+    }
+  }, []);
 
   useEffect(() => {
     if (outletIds.length === 0) {
@@ -52,12 +65,21 @@ export function ActiveOutletProvider({ children }: { children: React.ReactNode }
   const outletId =
     selected !== null && outletIds.includes(selected) ? selected : (outletIds[0] ?? null);
 
-  function selectOutlet(next: string): void {
-    if (!outletIds.includes(next)) {
-      return;
-    }
+  function commitOutlet(next: string): void {
+    dirtyFormsRef.current.clear();
     window.localStorage.setItem(STORAGE_KEY, next);
     setSelected(next);
+  }
+
+  function selectOutlet(next: string): void {
+    if (!outletIds.includes(next) || next === outletId) {
+      return;
+    }
+    if (dirtyFormsRef.current.size > 0) {
+      setPendingOutletId(next);
+      return;
+    }
+    commitOutlet(next);
   }
 
   return (
@@ -68,9 +90,28 @@ export function ActiveOutletProvider({ children }: { children: React.ReactNode }
         outletsLoading: outletsQuery.isPending,
         outletsError: outletsQuery.isError,
         setOutletId: selectOutlet,
+        retryOutlets: () => {
+          void outletsQuery.refetch();
+        },
+        setFormDirty,
       }}
     >
       {children}
+      <ConfirmDialog
+        open={Boolean(pendingOutletId)}
+        destructive
+        title="Discard unsaved changes?"
+        description="You have unsaved edits on this screen. Switching outlets will discard them."
+        confirmLabel="Discard and switch"
+        cancelLabel="Stay here"
+        onConfirm={() => {
+          if (pendingOutletId) {
+            commitOutlet(pendingOutletId);
+          }
+          setPendingOutletId(null);
+        }}
+        onCancel={() => setPendingOutletId(null)}
+      />
     </ActiveOutletContext.Provider>
   );
 }
@@ -85,4 +126,23 @@ export function useActiveOutlet(): ActiveOutletValue {
 
 export function useActiveOutletId(): string | null {
   return useActiveOutlet().outletId;
+}
+
+export function useRegisterUnsavedChanges(dirty: boolean): void {
+  const context = useContext(ActiveOutletContext);
+  const keyRef = useRef<symbol | null>(null);
+
+  useEffect(() => {
+    if (!context) {
+      return;
+    }
+    if (!keyRef.current) {
+      keyRef.current = Symbol('dirty-form');
+    }
+    const key = keyRef.current;
+    context.setFormDirty(key, dirty);
+    return () => {
+      context.setFormDirty(key, false);
+    };
+  }, [context, dirty]);
 }

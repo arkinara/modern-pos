@@ -2,10 +2,8 @@
 
 import type { ApiSchemas } from '@modern-pos/api-client';
 import { useQuery } from '@tanstack/react-query';
-import Link from 'next/link';
 import { BarChart3, CircleAlert, Download, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { OperationsLinks } from '@/components/operations-links';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -188,28 +186,15 @@ export function ReportsScreen() {
       <header>
         <h1 className="text-3xl font-semibold tracking-tight text-text">Reports</h1>
         <p className="mt-2 max-w-3xl text-sm text-muted">
-          Daily reconciliation from completed records and linked reversals created by the Android
-          app. Figures use the outlet IANA timezone and half-open local-day intervals.
+          Daily sales totals, payment breakdowns, and completed orders for your outlet.
         </p>
       </header>
-
-      <OperationsLinks />
-
-      <div>
-        <Link
-          href="/bookkeeping"
-          className="inline-flex min-h-10 items-center rounded-control border border-control bg-surface px-4 text-sm font-medium text-text transition-colors hover:bg-surface-muted"
-        >
-          Bookkeeping and auditable exports
-        </Link>
-      </div>
 
       <Card>
         <CardHeader>
           <CardTitle>Report period</CardTitle>
           <CardDescription>
-            Inclusive outlet-local dates. The interval starts at local midnight on the first date
-            and ends at local midnight after the last date, then converts to UTC.
+            Select an inclusive date range in your outlet&apos;s local timezone.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">

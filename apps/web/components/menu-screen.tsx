@@ -19,9 +19,11 @@ import { RecipeDialog } from '@/components/recipe-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Drawer } from '@/components/ui/drawer';
 import { api } from '@/lib/api';
 import { describeCatalogError, describeApiError, isVersionConflict } from '@/lib/api-errors';
 import { useAuth } from '@/lib/auth';
+import { useRegisterUnsavedChanges } from '@/lib/active-outlet';
 import { useActiveOutletId } from '@/lib/use-active-outlet';
 
 type Feedback = { tone: 'success' | 'error'; message: string; reload?: boolean };
@@ -86,6 +88,8 @@ export function MenuScreen() {
   const [categorySaving, setCategorySaving] = useState(false);
   const [categoryError, setCategoryError] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
+  const [formDirty, setFormDirty] = useState(false);
+  const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
   const [editing, setEditing] = useState<ApiSchemas['Menu'] | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -172,13 +176,25 @@ export function MenuScreen() {
     setFormOpen(true);
   }
 
+  useRegisterUnsavedChanges(formOpen && formDirty);
+
+  function forceCloseForm(): void {
+    setFormOpen(false);
+    setFormDirty(false);
+    setDiscardConfirmOpen(false);
+    setEditing(null);
+    setFormError(null);
+  }
+
   function closeForm(): void {
     if (saving) {
       return;
     }
-    setFormOpen(false);
-    setEditing(null);
-    setFormError(null);
+    if (formDirty) {
+      setDiscardConfirmOpen(true);
+      return;
+    }
+    forceCloseForm();
   }
 
   async function createCategory(): Promise<void> {
@@ -251,6 +267,7 @@ export function MenuScreen() {
           : 'Product created. The next Android catalog refresh will show it.',
       });
       setFormOpen(false);
+      setFormDirty(false);
       setEditing(null);
     } catch (error) {
       const conflict = isVersionConflict(error);
@@ -345,8 +362,7 @@ export function MenuScreen() {
         <div>
           <h1 className="text-3xl font-semibold tracking-tight text-text">Menu</h1>
           <p className="mt-2 max-w-3xl text-sm text-muted">
-            Categories, products, variants and prices for this outlet. Server records are
-            authoritative; the Android app sees catalog changes after its next refresh.
+            Manage categories, products, variants, and prices for this outlet.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -509,17 +525,41 @@ export function MenuScreen() {
         </CardContent>
       </Card>
 
-      {formOpen ? (
+      <Drawer
+        open={formOpen}
+        title={editing ? `Edit ${editing.name}` : 'New product'}
+        description={
+          editing
+            ? 'Update product details, pricing, and variant availability.'
+            : 'Add a new item with at least one variant.'
+        }
+        onClose={closeForm}
+        size="xl"
+      >
         <MenuForm
           key={editing?.id ?? 'create'}
           categories={categories}
           menu={editing ?? undefined}
+          currency={currency}
+          exponent={exponent}
           saving={saving}
           error={formError}
+          onDirtyChange={setFormDirty}
           onSubmit={(values) => void submitProduct(values)}
           onCancel={closeForm}
         />
-      ) : null}
+      </Drawer>
+
+      <ConfirmDialog
+        open={discardConfirmOpen}
+        destructive
+        title="Discard unsaved product changes?"
+        description="Your edits to this product have not been saved yet."
+        confirmLabel="Discard changes"
+        cancelLabel="Keep editing"
+        onConfirm={forceCloseForm}
+        onCancel={() => setDiscardConfirmOpen(false)}
+      />
 
       {filteredItems.length === 0 ? (
         <Card>
@@ -531,20 +571,32 @@ export function MenuScreen() {
             </CardTitle>
             <CardDescription>
               {search.trim() || categoryFilter !== 'ALL'
-                ? 'Adjust the search text or category filter. An empty result is not an error.'
+                ? 'Try a different search term or category filter.'
                 : canEdit
                   ? 'Create a category first, then add a product with at least one variant.'
                   : 'No menu products are available for this outlet.'}
             </CardDescription>
           </CardHeader>
-          {canEdit && categories.length > 0 ? (
-            <CardContent>
+          <CardContent className="flex flex-wrap gap-3">
+            {search.trim() || categoryFilter !== 'ALL' ? (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setSearch('');
+                  setCategoryFilter('ALL');
+                }}
+              >
+                Clear filters
+              </Button>
+            ) : null}
+            {canEdit && categories.length > 0 ? (
               <Button type="button" onClick={openCreateForm}>
                 <Plus aria-hidden="true" className="size-4" />
                 New product
               </Button>
-            </CardContent>
-          ) : null}
+            ) : null}
+          </CardContent>
         </Card>
       ) : (
         <ul className="grid gap-4 xl:grid-cols-2">
@@ -586,7 +638,7 @@ export function MenuScreen() {
                           </p>
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-semibold text-text">
+                          <span className="pos-tabular text-sm font-semibold text-text">
                             {formatMoney(variant.priceMinor, exponent, currency)}
                           </span>
                           <Badge tone={variant.stockPolicy === 'TRACKED' ? 'accent' : 'neutral'}>
@@ -612,7 +664,7 @@ export function MenuScreen() {
                         </div>
                         {variant.stockPolicy === 'TRACKED' && variant.availableUnits === null ? (
                           <p className="w-full text-xs text-muted">
-                            Availability unknown until the stock ledger arrives in ticket #7.
+                            Link a recipe to calculate available stock for this variant.
                           </p>
                         ) : null}
                       </li>
@@ -675,6 +727,7 @@ export function MenuScreen() {
 
       <ConfirmDialog
         open={archiveTarget !== null}
+        destructive
         title="Archive product?"
         description={
           archiveTarget
@@ -682,6 +735,7 @@ export function MenuScreen() {
             : ''
         }
         confirmLabel="Archive product"
+        busyLabel="Archiving..."
         busy={archiving}
         onConfirm={() => void archiveMenu()}
         onCancel={() => {

@@ -9,6 +9,7 @@ import {
   Boxes,
   CalendarDays,
   Clock,
+  House,
   Megaphone,
   Package,
   Printer,
@@ -25,6 +26,7 @@ import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 
 const ICONS: Record<string, LucideIcon> = {
+  '/home': House,
   '/menu': UtensilsCrossed,
   '/stock': Boxes,
   '/sales': ReceiptText,
@@ -42,19 +44,27 @@ const ICONS: Record<string, LucideIcon> = {
   '/settings': SettingsIcon,
 };
 
-export function SidebarNav() {
+export function SidebarNav({ collapsed = false }: { collapsed?: boolean }) {
   const pathname = usePathname();
   const { user } = useAuth();
   const groups = navigationGroupsForRole(user?.role);
 
   return (
-    <nav aria-label="Back office" className="flex flex-col gap-4 overflow-x-auto pb-1">
-      {groups.map((group) => (
-        <div key={group.label} className="flex flex-col gap-1">
-          <p className="px-3 text-[0.68rem] font-medium uppercase tracking-[0.16em] text-ink-muted">
-            {group.label}
-          </p>
-          <div className="flex min-w-max gap-1 md:min-w-0 md:flex-col">
+    <nav aria-label="Back office" className="flex flex-col gap-3 pb-1">
+      {groups.map((group, groupIndex) => (
+        <div
+          key={group.label}
+          className={cn(
+            'flex flex-col gap-0.5',
+            collapsed && groupIndex > 0 ? 'border-t border-border/70 pt-2.5' : null,
+          )}
+        >
+          {group.label === 'Home' || collapsed ? null : (
+            <p className="px-2.5 pb-1 text-[0.65rem] font-semibold uppercase tracking-[0.14em] text-ink-muted">
+              {group.label}
+            </p>
+          )}
+          <div className="flex flex-col gap-1">
             {group.items.map((item) => {
               const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
               const Icon = ICONS[item.href] ?? Boxes;
@@ -63,15 +73,25 @@ export function SidebarNav() {
                   key={item.href}
                   href={item.href}
                   aria-current={active ? 'page' : undefined}
+                  aria-label={collapsed ? item.label : undefined}
+                  title={collapsed ? item.label : undefined}
                   className={cn(
-                    'flex min-h-12 shrink-0 items-center gap-3 rounded-control px-3 py-2 text-sm font-medium transition-colors',
+                    'group flex min-h-11 shrink-0 cursor-pointer items-center rounded-control py-2 text-[0.84rem] font-medium transition-[color,background-color,transform] duration-150 ease-out',
+                    collapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5',
                     active
-                      ? 'bg-nav-selected text-nav-selected-text'
-                      : 'text-nav-text hover:bg-ink-muted/10 hover:text-surface',
+                      ? 'bg-nav-selected font-semibold text-nav-selected-text'
+                      : 'text-nav-text hover:bg-surface-muted hover:text-text active:scale-[0.985]',
                   )}
                 >
-                  <Icon aria-hidden="true" className="size-5 shrink-0" strokeWidth={1.75} />
-                  <span>{item.label}</span>
+                  <Icon
+                    aria-hidden="true"
+                    className={cn(
+                      'size-4 shrink-0 transition-colors duration-150',
+                      active ? 'text-nav-selected-text' : 'text-muted group-hover:text-text',
+                    )}
+                    strokeWidth={active ? 2.1 : 1.75}
+                  />
+                  {collapsed ? null : <span className="truncate">{item.label}</span>}
                 </Link>
               );
             })}

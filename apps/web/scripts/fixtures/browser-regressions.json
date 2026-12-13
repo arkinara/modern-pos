@@ -13,6 +13,7 @@
   "unknownReference": "NO-SUCH-REFERENCE",
   "csvFilename": "sales-main-outlet-2026-01-01-to-2026-01-01.csv",
   "ownerLabels": [
+    "Home",
     "Menu",
     "Stock",
     "Sales",
@@ -40,6 +41,7 @@
   ],
   "navGroups": ["Selling", "Operations", "Insights", "Administration"],
   "routes": [
+    "/home",
     "/menu",
     "/stock",
     "/sales",
@@ -68,5 +70,6 @@
       "host": "printer.invalid",
       "secret": "fixture-do-not-render"
     }
-  }
+  },
+  "topMenuTabs": ["Home", "Selling", "Operations", "Insights", "Admin"]
 }

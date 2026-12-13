@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../theme/app_theme.dart';
+import '../../theme/pos_motion.dart';
 import '../catalog/catalog_controller.dart';
 import '../catalog/catalog_models.dart';
 import '../checkout/checkout_controller.dart';
@@ -100,10 +101,17 @@ class _CartBody extends ConsumerWidget {
         SafeArea(
           top: false,
           child: Container(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
             decoration: const BoxDecoration(
-              color: PosColors.surfaceTint,
+              color: PosColors.surface,
               border: Border(top: BorderSide(color: PosColors.border)),
+              boxShadow: [
+                BoxShadow(
+                  color: Color(0x0D232E29),
+                  blurRadius: 14,
+                  offset: Offset(0, -4),
+                ),
+              ],
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -119,7 +127,7 @@ class _CartBody extends ConsumerWidget {
                       ),
                       decoration: BoxDecoration(
                         color: PosColors.warningSoft,
-                        borderRadius: BorderRadius.circular(8),
+                        borderRadius: BorderRadius.circular(10),
                       ),
                       child: const Text(
                         'An earlier checkout has an unknown outcome. Resolve '
@@ -132,17 +140,33 @@ class _CartBody extends ConsumerWidget {
                     ),
                   ),
                 ],
-                Text('Total', style: Theme.of(context).textTheme.titleMedium),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      money.format(state.totalMinor),
-                      style: Theme.of(context).textTheme.headlineSmall
-                          ?.copyWith(fontWeight: FontWeight.w700),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: [
+                    Text(
+                      'Total',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        color: PosColors.muted,
+                      ),
                     ),
-                  ),
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: PosAnimatedSwitcher(
+                          duration: PosMotion.fast,
+                          child: Text(
+                            money.format(state.totalMinor),
+                            key: ValueKey(state.totalMinor),
+                            style: Theme.of(context).textTheme.headlineSmall
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 4),
                 const Text(

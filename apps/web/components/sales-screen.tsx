@@ -3,11 +3,13 @@
 import type { ApiSchemas } from '@modern-pos/api-client';
 import Link from 'next/link';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CircleAlert, ReceiptText, RefreshCw, RotateCcw, X } from 'lucide-react';
-import { useDeferredValue, useEffect, useRef, useState } from 'react';
+import { CircleAlert, ReceiptText, RefreshCw, RotateCcw } from 'lucide-react';
+import { useDeferredValue, useEffect, useId, useRef, useState } from 'react';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Drawer } from '@/components/ui/drawer';
 import { api } from '@/lib/api';
 import { describeReversalError, describeReportError } from '@/lib/api-errors';
 import { useAuth } from '@/lib/auth';
@@ -16,6 +18,8 @@ import {
   formatDateTimeInZone,
   formatMoney,
   formatQuantity,
+  minorToDecimalInput,
+  parseDecimalToMinor,
   todayInTimeZone,
 } from '@/lib/reporting';
 
@@ -88,6 +92,9 @@ function ReverseSaleForm({
   onReversed: (reversal: Reversal) => void;
 }) {
   const queryClient = useQueryClient();
+  const fieldId = useId();
+  const refundAmountId = `${fieldId}-refund-amount`;
+  const refundAmountHintId = `${fieldId}-refund-amount-hint`;
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('');
   const [ingredients, setIngredients] = useState<IngredientOption[] | null>(null);
@@ -99,7 +106,9 @@ function ReverseSaleForm({
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [partial, setPartial] = useState(false);
-  const [refundMinor, setRefundMinor] = useState('0');
+  const [refundAmount, setRefundAmount] = useState(() =>
+    minorToDecimalInput(0, sale.currencyExponent),
+  );
   const [lineSelection, setLineSelection] = useState<
     Record<string, { selected: boolean; quantity: string }>
   >({});
@@ -210,6 +219,11 @@ function ReverseSaleForm({
       quantity: Number(lineSelection[line.id]?.quantity ?? '0'),
     }))
     .filter((line) => lineSelection[line.saleLineId]?.selected);
+  const parsedRefundMinor = parseDecimalToMinor(
+    refundAmount,
+    sale.currencyExponent,
+    sale.totals.totalMinor,
+  );
   const partialValid =
     !partial ||
     (refundLinePayload.length > 0 &&
@@ -222,20 +236,39 @@ function ReverseSaleForm({
           line.quantity <= sold - alreadyRefunded
         );
       }) &&
-      /^[0-9]+$/.test(refundMinor.trim()) &&
-      Number(refundMinor) >= 0 &&
-      Number(refundMinor) <= sale.totals.totalMinor);
+      parsedRefundMinor !== null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+
   const canSubmit = reason.trim().length >= 3 && restockValid && partialValid && !submitting;
+
+  const suggestedPartialMinor = sale.lines.reduce((sum, line) => {
+    const field = lineSelection[line.id];
+    if (!field?.selected) {
+      return sum;
+    }
+    const qty = Number(field.quantity);
+    if (!Number.isInteger(qty) || qty <= 0) {
+      return sum;
+    }
+    return sum + line.unitPriceMinor * qty;
+  }, 0);
 
   function signature(payload: unknown): string {
     return JSON.stringify(payload);
   }
 
-  async function handleSubmit(event: React.FormEvent<HTMLFormElement>): Promise<void> {
+  function handleSubmit(event: React.FormEvent<HTMLFormElement>): void {
     event.preventDefault();
     setError(null);
     setSuccess(null);
 
+    if (!canSubmit) {
+      return;
+    }
+    setConfirmOpen(true);
+  }
+
+  async function executeReversal(): Promise<void> {
     if (!canSubmit) {
       return;
     }
@@ -244,7 +277,7 @@ function ReverseSaleForm({
       ? {
           reason: reason.trim(),
           restock: selectedRestock,
-          refundMinor: Number(refundMinor),
+          refundMinor: parsedRefundMinor ?? 0,
           lines: refundLinePayload,
         }
       : { reason: reason.trim(), restock: selectedRestock };
@@ -260,9 +293,10 @@ function ReverseSaleForm({
       const reversal = await api.reverseSale(outletId, sale.id, idempotency.current.key, payload);
       setSuccess(
         sale.payment.kind === 'ONLINE'
-          ? 'Correction recorded. The original sale is unchanged, the provider adapter performed the refund, and the reversal is linked separately.'
-          : 'Correction recorded. The original sale is unchanged and this refund is linked separately. No money was returned by any payment provider.',
+          ? 'Reversal recorded. The refund has been submitted to the payment provider.'
+          : 'Reversal recorded and linked to this receipt. Refund cash or external payment manually.',
       );
+      setConfirmOpen(false);
       setOpen(false);
       onReversed(reversal);
       await Promise.all([
@@ -271,6 +305,7 @@ function ReverseSaleForm({
         queryClient.invalidateQueries({ queryKey: ['daily-report', outletId] }),
       ]);
     } catch (submitError) {
+      setConfirmOpen(false);
       setError(describeReversalError(submitError, 'Could not record this reversal'));
     } finally {
       setSubmitting(false);
@@ -414,18 +449,54 @@ function ReverseSaleForm({
 
             {partial ? (
               <div className="mt-4 flex flex-col gap-4">
-                <label className="flex flex-col gap-1 text-sm font-medium text-text">
-                  Money returned (minor units, 0 allowed)
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label htmlFor={refundAmountId} className="text-sm font-medium text-text">
+                      Refund amount ({sale.currency}, 0 allowed)
+                    </label>
+                    {suggestedPartialMinor > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRefundAmount(
+                            minorToDecimalInput(
+                              Math.min(suggestedPartialMinor, sale.totals.totalMinor),
+                              sale.currencyExponent,
+                            ),
+                          )
+                        }
+                        className="cursor-pointer text-xs font-semibold text-brand underline underline-offset-2 hover:opacity-80"
+                      >
+                        Use selected items (
+                        {formatMoney(
+                          Math.min(suggestedPartialMinor, sale.totals.totalMinor),
+                          sale.currency,
+                          sale.currencyExponent,
+                        )}
+                        )
+                      </button>
+                    ) : null}
+                  </div>
                   <input
-                    className={inputClass}
-                    inputMode="numeric"
-                    value={refundMinor}
-                    onChange={(event) => setRefundMinor(event.target.value.replace(/[^0-9]/g, ''))}
+                    id={refundAmountId}
+                    aria-describedby={refundAmountHintId}
+                    aria-invalid={parsedRefundMinor === null || undefined}
+                    className={`${inputClass} pos-tabular`}
+                    type="text"
+                    inputMode={sale.currencyExponent > 0 ? 'decimal' : 'numeric'}
+                    placeholder={minorToDecimalInput(0, sale.currencyExponent)}
+                    value={refundAmount}
+                    onChange={(event) => setRefundAmount(event.target.value)}
                   />
-                  <span className="text-xs text-muted">
-                    Independent of stock: enter 0 for a restock-only refund.
+                  <span
+                    id={refundAmountHintId}
+                    className="pos-tabular text-xs font-medium text-muted"
+                  >
+                    {parsedRefundMinor !== null
+                      ? `Displays as ${formatMoney(parsedRefundMinor, sale.currency, sale.currencyExponent)} · Max ${formatMoney(sale.totals.totalMinor, sale.currency, sale.currencyExponent)}`
+                      : `Enter an amount from 0 to ${formatMoney(sale.totals.totalMinor, sale.currency, sale.currencyExponent)}.`}
                   </span>
-                </label>
+                </div>
 
                 <div>
                   <h4 className="text-sm font-semibold text-text">Items refunded</h4>
@@ -593,7 +664,7 @@ function ReverseSaleForm({
           ) : null}
 
           <div className="flex flex-wrap gap-3">
-            <Button type="submit" disabled={!canSubmit}>
+            <Button type="submit" variant="destructive" disabled={!canSubmit}>
               {submitting ? 'Recording reversal…' : 'Record reversal'}
             </Button>
             <Button
@@ -608,6 +679,23 @@ function ReverseSaleForm({
               Cancel
             </Button>
           </div>
+          <ConfirmDialog
+            open={confirmOpen}
+            destructive
+            title={partial ? 'Confirm partial refund' : 'Confirm full sale reversal'}
+            description={
+              partial
+                ? `Record a partial refund of ${formatMoney(parsedRefundMinor ?? 0, sale.currency, sale.currencyExponent)} for receipt ${sale.reference}? Reason: "${reason.trim()}". This cannot be undone.`
+                : `Reverse the entire sale ${sale.reference} (${formatMoney(sale.totals.totalMinor, sale.currency, sale.currencyExponent)})? Reason: "${reason.trim()}". This cannot be undone.`
+            }
+            confirmLabel={partial ? 'Confirm refund' : 'Confirm reversal'}
+            busyLabel="Recording reversal..."
+            busy={submitting}
+            onConfirm={() => {
+              void executeReversal();
+            }}
+            onCancel={() => setConfirmOpen(false)}
+          />
         </form>
       )}
     </section>
@@ -621,7 +709,6 @@ function SaleDetail({
   error,
   canReverse,
   onRetry,
-  onClose,
 }: {
   outletId: string;
   sale: Sale | undefined;
@@ -629,7 +716,6 @@ function SaleDetail({
   error: string | null;
   canReverse: boolean;
   onRetry: () => void;
-  onClose: () => void;
 }) {
   const queryClient = useQueryClient();
   const online = sale?.payment.kind === 'ONLINE';
@@ -655,21 +741,12 @@ function SaleDetail({
   });
 
   return (
-    <Card aria-live="polite">
-      <CardHeader className="flex-row items-start justify-between gap-4">
-        <div>
-          <CardTitle>Receipt detail</CardTitle>
-          <CardDescription>
-            Immutable snapshot read from the sale record. Catalog and settings edits never rewrite a
-            completed receipt.
-          </CardDescription>
-        </div>
-        <Button variant="ghost" size="icon" aria-label="Close receipt" onClick={onClose}>
-          <X aria-hidden="true" className="size-5" />
-        </Button>
-      </CardHeader>
-      <CardContent>
-        {loading ? (
+    <div aria-live="polite" className="flex flex-col gap-5">
+      <p className="text-sm text-muted">
+        Immutable snapshot read from the sale record. Catalog and settings edits never rewrite a
+        completed receipt.
+      </p>
+      {loading ? (
           <p className="text-sm text-muted">Loading receipt…</p>
         ) : error ? (
           <div className="flex flex-col items-start gap-3" role="alert">
@@ -870,8 +947,7 @@ function SaleDetail({
             ) : null}
           </div>
         ) : null}
-      </CardContent>
-    </Card>
+    </div>
   );
 }
 
@@ -1194,26 +1270,32 @@ export function SalesScreen() {
         </CardContent>
       </Card>
 
-      {selectedId && outletId ? (
-        <SaleDetail
-          outletId={outletId}
-          sale={detailQuery.data}
-          loading={detailQuery.isLoading}
-          canReverse={canReverse}
-          error={
-            detailQuery.isError
-              ? describeReportError(detailQuery.error, 'Could not load this receipt')
-              : null
-          }
-          onRetry={() => detailQuery.refetch()}
-          onClose={() => setSelectedId(null)}
-        />
-      ) : null}
+      <Drawer
+        open={Boolean(selectedId && outletId)}
+        title={detailQuery.data ? `Receipt ${detailQuery.data.reference}` : 'Sale receipt'}
+        description="Inspect line items, payment details, or record a reversal."
+        onClose={() => setSelectedId(null)}
+        size="xl"
+      >
+        {selectedId && outletId ? (
+          <SaleDetail
+            outletId={outletId}
+            sale={detailQuery.data}
+            loading={detailQuery.isLoading}
+            canReverse={canReverse}
+            error={
+              detailQuery.isError
+                ? describeReportError(detailQuery.error, 'Could not load this receipt')
+                : null
+            }
+            onRetry={() => detailQuery.refetch()}
+          />
+        ) : null}
+      </Drawer>
 
       <p className="flex items-start gap-2 text-xs text-muted">
         <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-        Reversed sales are labelled and never counted as completed in reports. This build has no web
-        sale action.
+        Reversed sales are marked as reversed and excluded from completed sales totals.
       </p>
     </div>
   );

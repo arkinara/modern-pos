@@ -16,10 +16,12 @@ import {
   RefreshCw,
   Search,
 } from 'lucide-react';
-import { useDeferredValue, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useRef, useState } from 'react';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Drawer } from '@/components/ui/drawer';
 import { api } from '@/lib/api';
 import {
   describeApiError,
@@ -28,6 +30,7 @@ import {
   isStockConflict,
 } from '@/lib/api-errors';
 import { useAuth } from '@/lib/auth';
+import { useRegisterUnsavedChanges } from '@/lib/active-outlet';
 import { useActiveOutletId } from '@/lib/use-active-outlet';
 
 type StockItem = ApiSchemas['Stock'];
@@ -146,18 +149,24 @@ function ChangeForm({
   busy,
   error,
   onCancel,
+  onDirtyChange,
   onSubmit,
 }: {
   target: ChangeTarget;
   busy: boolean;
   error: string | null;
   onCancel: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
   onSubmit: (values: { amount: string; reason: string }) => void;
 }) {
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
   const isAdjustment = target.mode === 'ADJUSTMENT';
+
+  useEffect(() => {
+    onDirtyChange?.(amount.trim().length > 0 || reason.trim().length > 0);
+  }, [amount, reason, onDirtyChange]);
 
   function submit(): void {
     const trimmed = amount.trim();
@@ -197,27 +206,24 @@ function ChangeForm({
 
   return (
     <form
-      className="rounded-surface border border-border bg-surface-tint p-4"
+      className="flex flex-col gap-4"
       onSubmit={(event) => {
         event.preventDefault();
         submit();
       }}
     >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h3 className="text-base font-semibold text-text">{MODE_LABELS[target.mode]}</h3>
-          <p className="mt-1 text-sm text-muted">
-            {target.item.name} · {target.item.baseUnit} · precision {target.item.quantityScale}
-          </p>
-        </div>
-        <Badge tone="neutral">Version {target.item.version}</Badge>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
+        <p>
+          Current balance{' '}
+          <span className="pos-tabular font-semibold text-text">
+            {target.item.quantity} {target.item.baseUnit}
+          </span>
+        </p>
+        <Badge tone="neutral">Unit: {target.item.baseUnit}</Badge>
       </div>
-      <p className="mt-3 text-sm text-muted">{MODE_HINTS[target.mode]}</p>
-      <p className="mt-1 text-sm text-muted">
-        Current balance {target.item.quantity} {target.item.baseUnit}
-      </p>
+      <p className="text-sm text-muted">{MODE_HINTS[target.mode]}</p>
 
-      <div className="mt-4 grid gap-4 md:grid-cols-2">
+      <div className="grid gap-4 md:grid-cols-2">
         <div className="flex flex-col gap-2">
           <label className="text-sm font-medium text-text" htmlFor="stock-change-amount">
             {isAdjustment
@@ -288,8 +294,11 @@ export function StockScreen() {
   const [feedback, setFeedback] = useState<Feedback | null>(null);
 
   const [changeTarget, setChangeTarget] = useState<ChangeTarget | null>(null);
+  const [changeDirty, setChangeDirty] = useState(false);
+  const [discardChangeOpen, setDiscardChangeOpen] = useState(false);
   const [changeBusy, setChangeBusy] = useState(false);
   const [changeError, setChangeError] = useState<string | null>(null);
+  useRegisterUnsavedChanges(Boolean(changeTarget) && changeDirty);
   const [historyItem, setHistoryItem] = useState<StockItem | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [availabilityFilter, setAvailabilityFilter] = useState<AvailabilityFilter>('ALL');
@@ -476,6 +485,7 @@ export function StockScreen() {
         tone: 'success',
         message: `${MODE_LABELS[changeTarget.mode]} saved for ${item.name}.`,
       });
+      setChangeDirty(false);
       setChangeTarget(null);
     } catch (error) {
       setChangeError(
@@ -537,8 +547,7 @@ export function StockScreen() {
         <div>
           <h1 className="text-3xl font-semibold tracking-tight text-text">Stock</h1>
           <p className="mt-2 max-w-3xl text-sm text-muted">
-            Stock items, opening balances and the append-only movement ledger for this outlet. The
-            server derives every balance from recorded movements; write actions are owner-only.
+            Track inventory balances, record deliveries, and review stock movements for this outlet.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -783,21 +792,67 @@ export function StockScreen() {
         </CardContent>
       </Card>
 
-      {changeTarget && canEdit ? (
-        <ChangeForm
-          key={`${changeTarget.item.id}-${changeTarget.mode}`}
-          target={changeTarget}
-          busy={changeBusy}
-          error={changeError}
-          onCancel={() => {
-            if (!changeBusy) {
-              setChangeTarget(null);
+      <Drawer
+        open={Boolean(changeTarget && canEdit)}
+        title={
+          changeTarget
+            ? `${changeTarget.mode === 'OPENING' ? 'Opening balance' : changeTarget.mode === 'RECEIPT' ? 'Receive stock' : 'Adjust stock'} · ${changeTarget.item.name}`
+            : 'Update stock'
+        }
+        onClose={() => {
+          if (changeBusy) {
+            return;
+          }
+          if (changeDirty) {
+            setDiscardChangeOpen(true);
+            return;
+          }
+          setChangeDirty(false);
+      setChangeTarget(null);
+          setChangeError(null);
+        }}
+        size="md"
+      >
+        {changeTarget && canEdit ? (
+          <ChangeForm
+            key={`${changeTarget.item.id}-${changeTarget.mode}`}
+            target={changeTarget}
+            busy={changeBusy}
+            error={changeError}
+            onDirtyChange={setChangeDirty}
+            onCancel={() => {
+              if (changeBusy) {
+                return;
+              }
+              if (changeDirty) {
+                setDiscardChangeOpen(true);
+                return;
+              }
+              setChangeDirty(false);
+      setChangeTarget(null);
               setChangeError(null);
-            }
-          }}
-          onSubmit={(values) => void submitChange(values)}
-        />
-      ) : null}
+            }}
+            onSubmit={(values) => void submitChange(values)}
+          />
+        ) : null}
+      </Drawer>
+
+      <ConfirmDialog
+        open={discardChangeOpen}
+        destructive
+        title="Discard unsaved stock update?"
+        description="Your entered quantity and reason have not been saved yet."
+        confirmLabel="Discard update"
+        cancelLabel="Keep editing"
+        onConfirm={() => {
+          setDiscardChangeOpen(false);
+          setChangeDirty(false);
+          setChangeDirty(false);
+      setChangeTarget(null);
+          setChangeError(null);
+        }}
+        onCancel={() => setDiscardChangeOpen(false)}
+      />
 
       {items.length === 0 ? (
         <Card>
@@ -807,9 +862,9 @@ export function StockScreen() {
             </CardTitle>
             <CardDescription>
               {deferredSearch.trim()
-                ? 'Adjust the search text. An empty result is not an error.'
+                ? 'Try a different search term or clear the filter.'
                 : canEdit
-                  ? 'Create a stock item, then record its opening balance to start the ledger.'
+                  ? 'Create a stock item, then record its opening balance to start tracking.'
                   : 'No stock items are available for this outlet.'}
             </CardDescription>
           </CardHeader>
@@ -1056,30 +1111,19 @@ export function StockScreen() {
         </CardContent>
       </Card>
 
-      {historyItem ? (
-        <Card>
-          <CardHeader>
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <CardTitle>Movement history · {historyItem.name}</CardTitle>
-                <CardDescription>
-                  Append-only ledger in {historyItem.baseUnit}. Sale and reversal rows resolve the
-                  referenced sale; a missing reference degrades gracefully. Newest entries appear
-                  first.
-                </CardDescription>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setHistoryItem(null)}
-              >
-                <Minus aria-hidden="true" className="size-4" />
-                Close history
-              </Button>
-            </div>
-          </CardHeader>
-          <CardContent>
+      <Drawer
+        open={Boolean(historyItem)}
+        title={historyItem ? `Movement history · ${historyItem.name}` : 'Movement history'}
+        description={
+          historyItem
+            ? `Recorded stock movements in ${historyItem.baseUnit}, newest first.`
+            : undefined
+        }
+        onClose={() => setHistoryItem(null)}
+        size="xl"
+      >
+        {historyItem ? (
+          <div>
             {movementsQuery.isPending ? (
               <p className="flex items-center gap-2 text-sm text-muted" role="status">
                 <span className="size-5 animate-spin rounded-full border-2 border-border border-t-accent" />
@@ -1183,9 +1227,9 @@ export function StockScreen() {
                 ) : null}
               </>
             )}
-          </CardContent>
-        </Card>
-      ) : null}
+          </div>
+        ) : null}
+      </Drawer>
     </div>
   );
 }

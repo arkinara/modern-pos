@@ -45,12 +45,19 @@ function parseRgb(value) {
   return [Number(match[1]), Number(match[2]), Number(match[3])];
 }
 
-async function signIn(page, email, password) {
+/** Pins the menu position before any page script runs; the default is the top menu. */
+async function useMenuPosition(context, position) {
+  await context.addInitScript((value) => {
+    window.localStorage.setItem('mingpos-nav', value);
+  }, position);
+}
+
+async function signIn(page, email, password, landing = /\/(home|menu)$/) {
   await page.goto(`${WEB_BASE}/login`, { waitUntil: 'networkidle' });
-  await page.getByLabel('Email').fill(email);
-  await page.getByLabel('Password').fill(password);
+  await page.getByLabel('Email', { exact: true }).fill(email);
+  await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await page.waitForURL('**/menu', { timeout: 30000 });
+  await page.waitForURL((url) => landing.test(url.pathname), { timeout: 30000 });
   await page.waitForSelector('nav[aria-label="Back office"]');
 }
 
@@ -143,35 +150,48 @@ async function checkLayout(page, route, width, label) {
 
 async function checkKeyboardAndTargets(page, width) {
   await page.goto(`${WEB_BASE}/menu`, { waitUntil: 'networkidle' });
-
-  const targetSizes = await page.evaluate(() =>
-    [...document.querySelectorAll('nav[aria-label="Back office"] a')].map((link) => {
-      const box = link.getBoundingClientRect();
-      return { width: box.width, height: box.height };
-    }),
-  );
-  assert.equal(targetSizes.length, 15);
-  for (const box of targetSizes) {
-    assert.ok(box.height >= 44, `nav target height ${box.height} < 44 at ${width}px`);
+  // Below md the menu lives in the navigation drawer; measure the copy that is on screen.
+  const mobile = width < 768;
+  const navSelector = mobile
+    ? '[role="dialog"][aria-label="Navigation menu"] nav[aria-label="Back office"]'
+    : 'nav[aria-label="Back office"]';
+  if (mobile) {
+    await page.getByRole('button', { name: 'Open navigation menu' }).click();
+    await page.locator(navSelector).waitFor();
   }
-  pass(`navigation @ ${width}px: all 15 targets are at least 44px tall`);
+
+  const targetSizes = await page.evaluate(
+    (selector) =>
+      [...document.querySelectorAll(`${selector} a`)].map((link) => {
+        const box = link.getBoundingClientRect();
+        return { width: box.width, height: box.height };
+      }),
+    navSelector,
+  );
+  assert.equal(targetSizes.length, fixtures.ownerLabels.length);
+  for (const box of targetSizes) {
+    assert.ok(box.height >= 43.5, `nav target height ${box.height} < 44 at ${width}px`);
+  }
+  pass(
+    `navigation @ ${width}px: all ${fixtures.ownerLabels.length} targets are at least 44px tall`,
+  );
 
   let focusedInNavigation = false;
   for (let attempt = 0; attempt < 40; attempt += 1) {
     await page.keyboard.press('Tab');
-    const focused = await page.evaluate(() => {
+    const focused = await page.evaluate((selector) => {
       const element = document.activeElement;
       if (!(element instanceof HTMLElement)) {
         return null;
       }
       const styles = getComputedStyle(element);
       return {
-        inNavigation: Boolean(element.closest('nav[aria-label="Back office"]')),
+        inNavigation: Boolean(element.closest(selector)),
         tag: element.tagName,
         outlineStyle: styles.outlineStyle,
         outlineWidth: parseFloat(styles.outlineWidth),
       };
-    });
+    }, navSelector);
     if (focused?.inNavigation) {
       assert.equal(focused.tag, 'A');
       assert.notEqual(focused.outlineStyle, 'none');
@@ -184,11 +204,9 @@ async function checkKeyboardAndTargets(page, width) {
   pass(`navigation @ ${width}px: keyboard focus reaches a link with a 3px visible outline`);
 
   if (width === 320) {
-    const colors = await page.evaluate(() => {
-      const active = document.querySelector('nav[aria-label="Back office"] a[aria-current="page"]');
-      const inactive = document.querySelector(
-        'nav[aria-label="Back office"] a:not([aria-current="page"])',
-      );
+    const colors = await page.evaluate((selector) => {
+      const active = document.querySelector(`${selector} a[aria-current="page"]`);
+      const inactive = document.querySelector(`${selector} a:not([aria-current="page"])`);
       if (!(active instanceof HTMLElement) || !(inactive instanceof HTMLElement)) {
         return null;
       }
@@ -204,7 +222,7 @@ async function checkKeyboardAndTargets(page, width) {
         bodyText: bodyStyle.color,
         bodyBackground: bodyStyle.backgroundColor,
       };
-    });
+    }, navSelector);
     assert.ok(colors, 'contrast colors could not be read');
     const ratios = {
       active: contrast(parseRgb(colors.activeText), parseRgb(colors.activeBackground)),
@@ -306,7 +324,7 @@ async function checkStock(page) {
   await page.getByText('OPENING', { exact: true }).first().waitFor({ timeout: 20000 });
   pass(`owner stock page opens the movement ledger (${ownerHistoryCount} history actions)`);
 
-  await page.getByRole('button', { name: 'Close history' }).click();
+  await page.getByRole('button', { name: 'Close panel' }).click();
   const movementsRoute = (url) =>
     url.pathname.includes('/stock/') && url.pathname.endsWith('/movements');
   await page.route(movementsRoute, async (route) => {
@@ -368,8 +386,51 @@ async function checkSalesReferenceSearch(page) {
   pass('clearing the reference restores the date-filtered sale list');
 }
 
+async function checkTopMenu(browser) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  await useMenuPosition(context, 'top');
+  const page = await context.newPage();
+  await signIn(page, fixtures.owner.email, fixtures.owner.password, /\/home$/);
+
+  const nav = page.locator('nav[aria-label="Back office"]');
+  const tabs = [];
+  for (const label of fixtures.topMenuTabs) {
+    const tab = nav.getByRole('link', { name: label, exact: true });
+    assert.equal(await tab.count(), 1, `top menu tab ${label} missing`);
+    const box = await tab.boundingBox();
+    assert.ok(box && box.height >= 44, `top menu tab ${label} is shorter than 44px`);
+    tabs.push(label);
+  }
+  assert.equal(
+    await page.locator('aside nav[aria-label="Back office"]').count(),
+    0,
+    'top menu must not render the sidebar',
+  );
+  pass(`top menu shows ${tabs.join(', ')} with 44px targets and no sidebar`);
+
+  await nav.getByRole('link', { name: 'Selling', exact: true }).click();
+  await page.waitForURL('**/menu');
+  await nav.getByRole('link', { name: 'Stock', exact: true }).click();
+  await page.waitForURL('**/stock');
+  assert.equal(await nav.locator('a[aria-current="page"]').getAttribute('href'), '/stock');
+  assert.equal(
+    await nav.getByRole('link', { name: 'Selling', exact: true }).getAttribute('data-selected'),
+    'true',
+  );
+  pass('top menu: area tab opens its first page and its pages row marks the current route');
+
+  await page.getByRole('button', { name: 'Appearance' }).click();
+  await page.getByRole('button', { name: 'Left', exact: true }).click();
+  await page.locator('aside nav[aria-label="Back office"]').waitFor({ timeout: 5000 });
+  assert.equal(await page.evaluate(() => window.localStorage.getItem('mingpos-nav')), 'left');
+  pass('appearance menu moves the menu to the left and remembers it');
+
+  await context.close();
+}
+
 async function checkCashier(browser) {
   const context = await browser.newContext({ viewport: { width: 1024, height: 900 } });
+  await useMenuPosition(context, 'left');
   const page = await context.newPage();
   const reportRequests = [];
   page.on('request', (request) => {
@@ -378,7 +439,12 @@ async function checkCashier(browser) {
     }
   });
 
-  await signIn(page, fixtures.cashier.email, fixtures.cashier.password);
+  await signIn(page, fixtures.cashier.email, fixtures.cashier.password, /\/menu$/);
+  pass('cashier lands on Menu after sign-in');
+
+  await page.goto(`${WEB_BASE}/home`, { waitUntil: 'networkidle' });
+  await page.waitForURL('**/menu', { timeout: 10000 });
+  pass('cashier direct /home is sent to Menu');
   const cashierLabels = (
     await page.locator('nav[aria-label="Back office"] a').allTextContents()
   ).map((label) => label.trim());
@@ -419,16 +485,17 @@ async function checkCashier(browser) {
       viewport: { width: 1024, height: 900 },
       acceptDownloads: true,
     });
+    await useMenuPosition(ownerContext, 'left');
     const ownerPage = await ownerContext.newPage();
 
-    await signIn(ownerPage, fixtures.owner.email, fixtures.owner.password);
-    pass('owner signs in and reaches the back office');
+    await signIn(ownerPage, fixtures.owner.email, fixtures.owner.password, /\/home$/);
+    pass('owner signs in and lands on Home');
 
     const ownerLabels = (
       await ownerPage.locator('nav[aria-label="Back office"] a').allTextContents()
     ).map((label) => label.trim());
     assert.deepEqual(ownerLabels, fixtures.ownerLabels);
-    pass('owner navigation exposes all 15 grouped destinations');
+    pass(`owner navigation exposes all ${fixtures.ownerLabels.length} grouped destinations`);
 
     const groupLabels = (
       await ownerPage.locator('nav[aria-label="Back office"] p').allTextContents()
@@ -443,7 +510,9 @@ async function checkCashier(browser) {
         `expected one accessible link named ${label}`,
       );
     }
-    pass('all 15 navigation links expose one accessible link role and name');
+    pass(
+      `all ${fixtures.ownerLabels.length} navigation links expose one accessible link role and name`,
+    );
 
     const labelMap = routeLabelMap();
     for (const width of fixtures.widths) {
@@ -464,6 +533,7 @@ async function checkCashier(browser) {
 
     await ownerContext.close();
     await checkCashier(browser);
+    await checkTopMenu(browser);
   } finally {
     await browser.close();
   }

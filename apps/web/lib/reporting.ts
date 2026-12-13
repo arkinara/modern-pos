@@ -57,3 +57,48 @@ export function formatDateInZone(value: string, timeZone: string): string {
 export function formatQuantity(value: number): string {
   return new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 }).format(value);
 }
+
+/** Formats an integer minor-unit amount as a plain decimal string for text inputs (e.g. 1500, 2 -> "15.00"). */
+export function minorToDecimalInput(minor: number, exponent: number): string {
+  const safeMinor = Number.isSafeInteger(minor) && minor >= 0 ? minor : 0;
+  if (exponent <= 0) {
+    return String(safeMinor);
+  }
+  const digits = String(safeMinor).padStart(exponent + 1, '0');
+  return `${digits.slice(0, -exponent)}.${digits.slice(-exponent)}`;
+}
+
+/** Parses a plain decimal currency string into integer minor units without floating-point drift. */
+export function parseDecimalToMinor(
+  raw: string,
+  exponent: number,
+  maxMinor = Number.MAX_SAFE_INTEGER,
+): number | null {
+  const cleaned = raw.trim().replace(/,/g, '');
+  if (cleaned.length === 0) {
+    return null;
+  }
+
+  if (exponent <= 0) {
+    if (!/^\d+$/.test(cleaned)) {
+      return null;
+    }
+    const value = Number(cleaned);
+    return Number.isSafeInteger(value) && value >= 0 && value <= maxMinor ? value : null;
+  }
+
+  const match = /^(\d+)(?:\.(\d*))?$/.exec(cleaned);
+  if (!match) {
+    return null;
+  }
+
+  const wholePart = match[1];
+  const fractionPart = match[2] ?? '';
+  if (fractionPart.length > exponent) {
+    return null;
+  }
+
+  const combined = `${wholePart}${fractionPart.padEnd(exponent, '0')}`;
+  const value = Number(combined);
+  return Number.isSafeInteger(value) && value >= 0 && value <= maxMinor ? value : null;
+}

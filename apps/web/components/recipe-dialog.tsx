@@ -169,20 +169,41 @@ export function RecipeDialog({
 
   const stock = stockQuery.data?.items ?? [];
 
+  const openerRef = useRef<HTMLElement | null>(null);
+
   useEffect(() => {
     const dialog = dialogRef.current;
-    if (!dialog) {
+
+    if (open) {
+      if (!openerRef.current && document.activeElement instanceof HTMLElement) {
+        openerRef.current = document.activeElement;
+      }
+      if (dialog && !dialog.open) {
+        dialog.showModal();
+      }
       return;
     }
 
-    if (open && !dialog.open) {
-      dialog.showModal();
-    }
-
-    if (!open && dialog.open) {
+    if (dialog?.open) {
       dialog.close();
     }
+    if (openerRef.current) {
+      const target = openerRef.current;
+      openerRef.current = null;
+      if (target.isConnected) {
+        target.focus();
+      }
+    }
   }, [open]);
+
+  useEffect(() => {
+    return () => {
+      if (openerRef.current?.isConnected) {
+        openerRef.current.focus();
+      }
+      openerRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) {
@@ -357,8 +378,18 @@ export function RecipeDialog({
     <dialog
       ref={dialogRef}
       aria-labelledby={`${fieldId}-title`}
-      onClose={onClose}
-      className="m-auto w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] rounded-panel border border-border bg-surface p-0 text-text shadow-xl backdrop:bg-ink/40 sm:w-[36rem] lg:w-[42rem]"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!saving) {
+          onClose();
+        }
+      }}
+      onClose={() => {
+        if (!saving) {
+          onClose();
+        }
+      }}
+      className="pos-animate-dialog m-auto w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] rounded-panel border border-border bg-surface p-0 text-text shadow-[var(--pos-shadow-lg)] backdrop:bg-black/45 backdrop:backdrop-blur-[2px] sm:w-[38rem] lg:w-[44rem]"
     >
       <div className="max-h-[85vh] overflow-y-auto p-4 sm:p-6">
         <div className="flex items-start justify-between gap-3">
@@ -477,41 +508,42 @@ export function RecipeDialog({
                 return (
                   <div
                     key={line.key}
-                    className="flex flex-col gap-3 rounded-surface border border-border bg-surface-tint p-3 sm:flex-row sm:items-end"
+                    className="flex flex-col gap-3 rounded-surface border border-border bg-surface-tint p-4"
                   >
-                    <div className="flex min-w-0 flex-1 flex-col gap-2">
-                      <label
-                        className="text-sm font-medium text-text"
-                        htmlFor={`${fieldId}-item-${line.key}`}
-                      >
-                        Stock item {index + 1}
-                      </label>
-                      <select
-                        id={`${fieldId}-item-${line.key}`}
-                        className={inputClass}
-                        value={line.stockItemId}
-                        onChange={(event) => changeStockItem(line.key, event.target.value)}
-                        disabled={stock.length === 0}
-                      >
-                        <option value="">Choose a stock item</option>
-                        {stock.map((stockItem) => (
-                          <option key={stockItem.id} value={stockItem.id}>
-                            {stockItem.name} ({stockItem.baseUnit})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="flex min-w-0 gap-2 sm:flex-none">
-                      <div className="flex min-w-0 flex-1 flex-col gap-2 sm:w-28">
+                    <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_8.5rem_6.5rem]">
+                      <div className="flex min-w-0 flex-col gap-1.5">
                         <label
                           className="text-sm font-medium text-text"
+                          htmlFor={`${fieldId}-item-${line.key}`}
+                        >
+                          Stock item {index + 1}
+                        </label>
+                        <select
+                          id={`${fieldId}-item-${line.key}`}
+                          className={inputClass}
+                          value={line.stockItemId}
+                          onChange={(event) => changeStockItem(line.key, event.target.value)}
+                          disabled={stock.length === 0}
+                        >
+                          <option value="">Choose a stock item</option>
+                          {stock.map((stockItem) => (
+                            <option key={stockItem.id} value={stockItem.id}>
+                              {stockItem.name} ({stockItem.baseUnit})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="flex min-w-0 flex-col gap-1.5">
+                        <label
+                          className="whitespace-nowrap text-sm font-medium text-text"
                           htmlFor={`${fieldId}-quantity-${line.key}`}
                         >
-                          Quantity per sold unit
+                          Qty per unit
                         </label>
                         <input
                           id={`${fieldId}-quantity-${line.key}`}
-                          className={inputClass}
+                          className={`${inputClass} pos-tabular`}
                           inputMode="decimal"
                           placeholder="1"
                           value={line.quantity}
@@ -521,7 +553,8 @@ export function RecipeDialog({
                           }
                         />
                       </div>
-                      <div className="flex w-24 flex-col gap-2">
+
+                      <div className="flex min-w-0 flex-col gap-1.5">
                         <label
                           className="text-sm font-medium text-text"
                           htmlFor={`${fieldId}-unit-${line.key}`}
@@ -542,18 +575,22 @@ export function RecipeDialog({
                         </select>
                       </div>
                     </div>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => removeLine(line.key)}
-                      disabled={saving}
-                      aria-label={`Remove line ${index + 1}`}
-                    >
-                      <Trash2 aria-hidden="true" className="size-4" />
-                      Remove
-                    </Button>
-                    <p className="w-full text-xs text-muted sm:w-auto">{rateLabel(item)}</p>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5">
+                      <p className="text-xs text-muted">{rateLabel(item)}</p>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="text-muted hover:bg-danger-soft hover:text-danger"
+                        onClick={() => removeLine(line.key)}
+                        disabled={saving}
+                        aria-label={`Remove line ${index + 1}`}
+                      >
+                        <Trash2 aria-hidden="true" className="size-4" />
+                        Remove
+                      </Button>
+                    </div>
                   </div>
                 );
               })}

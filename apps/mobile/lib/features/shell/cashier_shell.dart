@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../theme/app_theme.dart';
+import '../../theme/pos_motion.dart';
 import '../auth/auth_controller.dart';
 import '../cart/cart_controller.dart';
 import '../offline/offline_sync_controller.dart';
@@ -34,7 +35,39 @@ class CashierShell extends ConsumerWidget {
             : null,
         backgroundColor: PosColors.ink,
         foregroundColor: PosColors.surface,
-        title: Text(_titles[navigationShell.currentIndex]),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 30,
+              height: 30,
+              padding: const EdgeInsets.all(2),
+              decoration: const BoxDecoration(
+                color: PosColors.surface,
+                shape: BoxShape.circle,
+              ),
+              child: ClipOval(
+                child: Image.asset(
+                  'assets/images/mingpos-logo.png',
+                  fit: BoxFit.contain,
+                  semanticLabel: 'MingPOS logo',
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Flexible(
+              child: PosAnimatedSwitcher(
+                duration: PosMotion.fast,
+                child: Text(
+                  _titles[navigationShell.currentIndex],
+                  key: ValueKey(navigationShell.currentIndex),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+          ],
+        ),
         actions: [
           IconButton(
             tooltip: 'Offline sales and sync',
@@ -49,52 +82,57 @@ class CashierShell extends ConsumerWidget {
             tooltip: 'Sign out',
             onPressed: () =>
                 ref.read(authControllerProvider.notifier).signOut(),
-            icon: const Icon(Icons.logout),
+            icon: const Icon(Icons.logout_rounded),
           ),
         ],
       ),
       body: navigationShell,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: navigationShell.currentIndex,
-        onDestinationSelected: (index) => navigationShell.goBranch(
-          index,
-          initialLocation: index == navigationShell.currentIndex,
+      bottomNavigationBar: DecoratedBox(
+        decoration: const BoxDecoration(
+          border: Border(top: BorderSide(color: PosColors.border)),
         ),
-        destinations: [
-          const NavigationDestination(
-            icon: Icon(Icons.storefront_outlined),
-            selectedIcon: Icon(Icons.storefront),
-            label: 'Catalog',
+        child: NavigationBar(
+          selectedIndex: navigationShell.currentIndex,
+          onDestinationSelected: (index) => navigationShell.goBranch(
+            index,
+            initialLocation: index == navigationShell.currentIndex,
           ),
-          NavigationDestination(
-            icon: Badge.count(
-              count: lines,
-              isLabelVisible: lines > 0,
-              child: const Icon(Icons.shopping_cart_outlined),
+          destinations: [
+            const NavigationDestination(
+              icon: Icon(Icons.storefront_outlined),
+              selectedIcon: Icon(Icons.storefront),
+              label: 'Catalog',
             ),
-            selectedIcon: Badge.count(
-              count: lines,
-              isLabelVisible: lines > 0,
-              child: const Icon(Icons.shopping_cart),
+            NavigationDestination(
+              icon: Badge.count(
+                count: lines,
+                isLabelVisible: lines > 0,
+                child: const Icon(Icons.shopping_cart_outlined),
+              ),
+              selectedIcon: Badge.count(
+                count: lines,
+                isLabelVisible: lines > 0,
+                child: const Icon(Icons.shopping_cart),
+              ),
+              label: 'Cart',
             ),
-            label: 'Cart',
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.table_restaurant_outlined),
-            selectedIcon: Icon(Icons.table_restaurant),
-            label: 'Tables',
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.tune_outlined),
-            selectedIcon: Icon(Icons.tune),
-            label: 'Settings',
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.info_outline),
-            selectedIcon: Icon(Icons.info),
-            label: 'Status',
-          ),
-        ],
+            const NavigationDestination(
+              icon: Icon(Icons.table_restaurant_outlined),
+              selectedIcon: Icon(Icons.table_restaurant),
+              label: 'Tables',
+            ),
+            const NavigationDestination(
+              icon: Icon(Icons.tune_outlined),
+              selectedIcon: Icon(Icons.tune),
+              label: 'Settings',
+            ),
+            const NavigationDestination(
+              icon: Icon(Icons.info_outline),
+              selectedIcon: Icon(Icons.info),
+              label: 'Status',
+            ),
+          ],
+        ),
       ),
     );
   }

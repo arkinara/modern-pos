@@ -13,12 +13,27 @@ export function ApiStatus() {
   });
 
   if (isPending) {
-    return <Badge tone="neutral">Checking API</Badge>;
+    return (
+      <Badge tone="neutral">
+        <span aria-hidden="true" className="pos-pulse-dot size-1.5 rounded-full bg-muted" />
+        Checking API
+      </Badge>
+    );
   }
 
   if (isError) {
-    return <Badge tone="danger">API unreachable</Badge>;
+    return (
+      <Badge tone="danger">
+        <span aria-hidden="true" className="size-1.5 rounded-full bg-danger" />
+        API unreachable
+      </Badge>
+    );
   }
 
-  return <Badge tone="success">API {data.status}</Badge>;
+  return (
+    <Badge tone="success">
+      <span aria-hidden="true" className="pos-pulse-dot size-1.5 rounded-full bg-success" />
+      API {data.status}
+    </Badge>
+  );
 }

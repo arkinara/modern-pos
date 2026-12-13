@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { describeApiError, isVersionConflict } from '@/lib/api-errors';
 import { api } from '@/lib/api';
+import { useRegisterUnsavedChanges } from '@/lib/active-outlet';
 
 const settingsSchema = z.object({
   businessName: z
@@ -105,6 +106,8 @@ export function SettingsForm({
   useEffect(() => {
     reset(defaultsFor(settings));
   }, [reset, settings]);
+
+  useRegisterUnsavedChanges(canEdit && isDirty);
 
   async function reloadLatest(): Promise<void> {
     setReloading(true);

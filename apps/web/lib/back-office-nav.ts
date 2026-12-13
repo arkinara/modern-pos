@@ -16,6 +16,10 @@ const OWNER_ONLY: readonly BackOfficeRole[] = ['OWNER'];
 
 export const BACK_OFFICE_NAV_GROUPS: readonly BackOfficeNavGroup[] = [
   {
+    label: 'Home',
+    items: [{ href: '/home', label: 'Home', roles: OWNER_ONLY }],
+  },
+  {
     label: 'Selling',
     items: [
       { href: '/menu', label: 'Menu', roles: OWNER_AND_CASHIER },
@@ -67,4 +71,20 @@ export function navigationGroupsForRole(role: string | null | undefined): BackOf
 
 export function navigationItemsForRole(role: string | null | undefined): BackOfficeNavItem[] {
   return navigationGroupsForRole(role).flatMap((group) => [...group.items]);
+}
+
+export function isNavHrefActive(pathname: string, href: string): boolean {
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+/** The group holding the current route, falling back to the first visible group. */
+export function activeNavGroup(
+  groups: readonly BackOfficeNavGroup[],
+  pathname: string,
+): BackOfficeNavGroup | null {
+  return (
+    groups.find((group) => group.items.some((item) => isNavHrefActive(pathname, item.href))) ??
+    groups[0] ??
+    null
+  );
 }
