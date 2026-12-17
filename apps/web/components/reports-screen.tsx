@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { DatePicker } from '@/components/ui/date-picker';
 import { api } from '@/lib/api';
 import { describeReportError } from '@/lib/api-errors';
 import { useAuth } from '@/lib/auth';
@@ -199,26 +200,28 @@ export function ReportsScreen() {
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <div className="grid gap-4 sm:grid-cols-2 lg:max-w-2xl">
-            <label className="flex flex-col gap-1 text-sm font-medium text-text">
-              From
-              <input
-                type="date"
-                className={inputClass}
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="reports-date-from" className="text-sm font-medium text-text">
+                From
+              </label>
+              <DatePicker
+                id="reports-date-from"
                 value={from}
                 max={to || undefined}
-                onChange={(event) => setFrom(event.target.value)}
+                onChange={setFrom}
               />
-            </label>
-            <label className="flex flex-col gap-1 text-sm font-medium text-text">
-              To
-              <input
-                type="date"
-                className={inputClass}
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="reports-date-to" className="text-sm font-medium text-text">
+                To
+              </label>
+              <DatePicker
+                id="reports-date-to"
                 value={to}
                 min={from || undefined}
-                onChange={(event) => setTo(event.target.value)}
+                onChange={setTo}
               />
-            </label>
+            </div>
           </div>
           {rangeError ? (
             <p className="text-sm text-danger" role="alert">

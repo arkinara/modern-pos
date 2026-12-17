@@ -1,5 +1,15 @@
 import { Transform } from 'class-transformer';
-import { IsInt, IsNotEmpty, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
+import {
+  IsBoolean,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
 import { trim } from '../../common/transforms';
 
 export class SettingsUpdateDto {
@@ -44,6 +54,22 @@ export class SettingsUpdateDto {
   @Min(0)
   @Max(10_000)
   serviceBps!: number;
+
+  @IsOptional()
+  @IsBoolean()
+  taxIncludesServiceCharge?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  roundingEnabled?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  cashPaymentEnabled?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  qrisPaymentEnabled?: boolean;
 
   @IsInt()
   @Min(1)

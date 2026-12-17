@@ -3384,17 +3384,49 @@ export class SalesService {
     });
     const byId = new Map(rows.map((row) => [row.id, row]));
 
+    const missingIds = ids.filter((id) => !byId.has(id));
+    const optionLinksById = new Map<string, Set<string>>();
+    if (missingIds.length > 0 && client.optionGroupOption) {
+      const optionRows = await client.optionGroupOption.findMany({
+        where: {
+          id: { in: missingIds },
+          active: true,
+          optionGroup: { businessId, archivedAt: null },
+        },
+        select: {
+          id: true,
+          optionGroup: {
+            select: {
+              menuLinks: { select: { menuItemId: true } },
+            },
+          },
+        },
+      });
+      for (const opt of optionRows) {
+        optionLinksById.set(
+          opt.id,
+          new Set(opt.optionGroup.menuLinks.map((link) => link.menuItemId)),
+        );
+      }
+    }
+
     lines.forEach((line, index) => {
       const variant = variants.get(line.variantId);
+      const menuItemId = variant?.menuItem.id;
 
       for (const modifier of normalized[index] ?? []) {
         const row = byId.get(modifier.modifierId);
-
-        if (!row || row.menuItemId !== variant?.menuItem.id) {
-          throw apiError(422, 'INVALID_MODIFIER', 'Modifier is not available for this item', {
-            details: { modifierId: modifier.modifierId, variantId: line.variantId },
-          });
+        if (row && row.menuItemId === menuItemId) {
+          continue;
         }
+        const linkedMenus = optionLinksById.get(modifier.modifierId);
+        if (linkedMenus && menuItemId && linkedMenus.has(menuItemId)) {
+          continue;
+        }
+
+        throw apiError(422, 'INVALID_MODIFIER', 'Modifier is not available for this item', {
+          details: { modifierId: modifier.modifierId, variantId: line.variantId },
+        });
       }
     });
 
@@ -3430,7 +3462,7 @@ export class SalesService {
         quantityPerSaleUnit: true,
       },
     });
-    const byId = new Map(
+    const byId = new Map<string, ModifierRecord>(
       rows.map((row) => [
         row.id,
         {
@@ -3444,6 +3476,44 @@ export class SalesService {
       ]),
     );
     const menuItemIds = new Set([...variants.values()].map((variant) => variant.menuItem.id));
+
+    const missingIds = ids.filter((id) => !byId.has(id));
+    if (missingIds.length > 0 && client.optionGroupOption) {
+      const optionRows = await client.optionGroupOption.findMany({
+        where: {
+          id: { in: missingIds },
+          active: true,
+          optionGroup: { businessId, archivedAt: null },
+        },
+        select: {
+          id: true,
+          name: true,
+          priceDeltaMinor: true,
+          optionGroup: {
+            select: {
+              name: true,
+              menuLinks: { select: { menuItemId: true } },
+            },
+          },
+        },
+      });
+
+      for (const opt of optionRows) {
+        const matchedMenuId = opt.optionGroup.menuLinks.find((link) =>
+          menuItemIds.has(link.menuItemId),
+        )?.menuItemId;
+        if (matchedMenuId) {
+          byId.set(opt.id, {
+            id: opt.id,
+            menuItemId: matchedMenuId,
+            name: opt.name,
+            priceDeltaMinor: opt.priceDeltaMinor,
+            stockItemId: null,
+            quantityPerSaleUnit: null,
+          });
+        }
+      }
+    }
 
     for (const id of ids) {
       const row = byId.get(id);

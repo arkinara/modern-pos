@@ -79,22 +79,34 @@ class CartController extends AsyncNotifier<CartState> {
     required Variant variant,
     required String currency,
     required int currencyExponent,
+    List<SelectedCartOption> selectedOptions = const [],
   }) async {
     final current = await future;
     final existing = current.find(menu.id, variant.id);
     final nextQuantity = existing == null
         ? 1
         : _clampQuantity(existing.quantity + 1);
+    final optionsDelta = selectedOptions.fold<int>(
+      0,
+      (sum, opt) => sum + opt.priceDeltaMinor,
+    );
+    final optionSummary = selectedOptions
+        .map((opt) => opt.optionName)
+        .join(', ');
+    final displayVariant = optionSummary.isEmpty
+        ? variant.name
+        : '${variant.name} · $optionSummary';
 
     final line = CartLine(
       menuId: menu.id,
       variantId: variant.id,
       itemName: menu.name,
-      variantName: variant.name,
-      unitPriceMinor: variant.priceMinor,
+      variantName: displayVariant,
+      unitPriceMinor: variant.priceMinor + optionsDelta,
       quantity: nextQuantity,
       currency: currency,
       currencyExponent: currencyExponent,
+      selectedOptions: selectedOptions,
     );
 
     final repository = ref.read(cartRepositoryProvider);

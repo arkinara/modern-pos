@@ -4,7 +4,7 @@
   "private": true,
   "description": "Modern POS NestJS API (scaffold).",
   "scripts": {
-    "dev": "tsx watch src/main.ts",
+    "dev": "node scripts/dev.mjs",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/main.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
@@ -14,6 +14,7 @@
     "migrate:dev": "prisma migrate dev",
     "migrate:deploy": "prisma migrate deploy",
     "seed": "prisma db seed",
+    "import:menu": "tsx prisma/import-menu.ts",
     "format:check": "prettier --check .",
     "test:db": "tsx --test --test-concurrency=1 src/sales/transactions.integration.ts src/sales/refund-intents.integration.ts src/payments/lifecycle.integration.ts"
   },
@@ -32,6 +33,7 @@
     "class-validator": "0.15.1",
     "cookie-parser": "1.4.7",
     "dotenv": "18.0.9",
+    "exceljs": "^4.4.0",
     "passport": "0.7.0",
     "passport-jwt": "4.0.1",
     "reflect-metadata": "0.2.2",

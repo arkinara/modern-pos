@@ -18,6 +18,10 @@ export interface SettingsResponse {
   receiptAddress: string;
   taxBps: number;
   serviceBps: number;
+  taxIncludesServiceCharge: boolean;
+  roundingEnabled: boolean;
+  cashPaymentEnabled: boolean;
+  qrisPaymentEnabled: boolean;
   pricingMode: 'EXCLUSIVE';
   version: number;
 }
@@ -78,6 +82,12 @@ export class SettingsService {
       });
     }
 
+    if (dto.cashPaymentEnabled === false && dto.qrisPaymentEnabled === false) {
+      throw apiError(400, 'VALIDATION_ERROR', 'Request validation failed', {
+        details: { issues: ['Enable at least one payment method for this outlet.'] },
+      });
+    }
+
     await this.prisma.$transaction(async (tx) => {
       const outlet = await tx.outlet.findFirst({
         where: { id: outletId, businessId: user.businessId },
@@ -103,6 +113,18 @@ export class SettingsService {
           receiptAddress: dto.receiptAddress,
           taxBps: dto.taxBps,
           serviceBps: dto.serviceBps,
+          ...(dto.taxIncludesServiceCharge !== undefined
+            ? { taxIncludesServiceCharge: dto.taxIncludesServiceCharge }
+            : {}),
+          ...(dto.roundingEnabled !== undefined
+            ? { roundingEnabled: dto.roundingEnabled }
+            : {}),
+          ...(dto.cashPaymentEnabled !== undefined
+            ? { cashPaymentEnabled: dto.cashPaymentEnabled }
+            : {}),
+          ...(dto.qrisPaymentEnabled !== undefined
+            ? { qrisPaymentEnabled: dto.qrisPaymentEnabled }
+            : {}),
           version: { increment: 1 },
         },
       });
@@ -133,6 +155,10 @@ export class SettingsService {
       receiptAddress: outlet.receiptAddress,
       taxBps: outlet.taxBps,
       serviceBps: outlet.serviceBps,
+      taxIncludesServiceCharge: outlet.taxIncludesServiceCharge ?? false,
+      roundingEnabled: outlet.roundingEnabled ?? false,
+      cashPaymentEnabled: outlet.cashPaymentEnabled ?? true,
+      qrisPaymentEnabled: outlet.qrisPaymentEnabled ?? true,
       pricingMode: 'EXCLUSIVE',
       version: outlet.version,
     };

@@ -19,4 +19,8 @@ export class MenuListQueryDto {
   @IsString()
   @MaxLength(100)
   search?: string;
+
+  @IsOptional()
+  @IsUUID()
+  categoryId?: string;
 }

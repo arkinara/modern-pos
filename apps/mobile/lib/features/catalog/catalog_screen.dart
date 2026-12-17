@@ -7,6 +7,7 @@ import 'package:modern_pos_api_client/api.dart';
 
 import '../../theme/app_theme.dart';
 import '../cart/cart_controller.dart';
+import '../cart/cart_line.dart';
 import 'catalog_controller.dart';
 import 'catalog_models.dart';
 
@@ -232,6 +233,29 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
       return;
     }
 
+    final optionGroups = snapshot.optionGroupsFor(menu.id);
+    if (optionGroups.isNotEmpty) {
+      final result = await showModalBottomSheet<_OptionSelectionResult>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        builder: (context) => _OptionSelectionSheet(
+          menu: menu,
+          snapshot: snapshot,
+          optionGroups: optionGroups,
+        ),
+      );
+      if (result != null && mounted) {
+        await _addVariant(
+          snapshot,
+          menu,
+          result.variant,
+          selectedOptions: result.selectedOptions,
+        );
+      }
+      return;
+    }
+
     if (menu.variants.length == 1) {
       await _addVariant(snapshot, menu, menu.variants.first);
       return;
@@ -251,8 +275,9 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
   Future<void> _addVariant(
     CatalogSnapshot snapshot,
     Menu menu,
-    Variant variant,
-  ) async {
+    Variant variant, {
+    List<SelectedCartOption> selectedOptions = const [],
+  }) async {
     final reason = variantUnavailableReason(variant);
     if (reason != null) {
       _showMessage('${menu.name} — $reason');
@@ -267,6 +292,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
             variant: variant,
             currency: snapshot.currency,
             currencyExponent: snapshot.currencyExponent,
+            selectedOptions: selectedOptions,
           );
       if (!mounted) {
         return;
@@ -707,6 +733,307 @@ class _NoMatches extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _OptionSelectionResult {
+  const _OptionSelectionResult({
+    required this.variant,
+    required this.selectedOptions,
+  });
+
+  final Variant variant;
+  final List<SelectedCartOption> selectedOptions;
+}
+
+class _OptionSelectionSheet extends StatefulWidget {
+  const _OptionSelectionSheet({
+    required this.menu,
+    required this.snapshot,
+    required this.optionGroups,
+  });
+
+  final Menu menu;
+  final CatalogSnapshot snapshot;
+  final List<CatalogOptionGroup> optionGroups;
+
+  @override
+  State<_OptionSelectionSheet> createState() => _OptionSelectionSheetState();
+}
+
+class _OptionSelectionSheetState extends State<_OptionSelectionSheet> {
+  late Variant _selectedVariant;
+  final Map<String, Set<String>> _selections = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedVariant = widget.menu.variants.firstWhere(
+      variantIsSelectable,
+      orElse: () => widget.menu.variants.first,
+    );
+    for (final group in widget.optionGroups) {
+      if (!group.isMultiple && group.required && group.options.isNotEmpty) {
+        _selections[group.id] = {group.options.first.id};
+      } else {
+        _selections[group.id] = {};
+      }
+    }
+  }
+
+  bool get _canSubmit {
+    if (!variantIsSelectable(_selectedVariant)) {
+      return false;
+    }
+    for (final group in widget.optionGroups) {
+      if (group.required && (_selections[group.id]?.isEmpty ?? true)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  List<SelectedCartOption> get _selectedCartOptions {
+    final result = <SelectedCartOption>[];
+    for (final group in widget.optionGroups) {
+      final picked = _selections[group.id] ?? const <String>{};
+      for (final opt in group.options) {
+        if (picked.contains(opt.id)) {
+          result.add(
+            SelectedCartOption(
+              optionId: opt.id,
+              groupName: group.name,
+              optionName: opt.name,
+              priceDeltaMinor: opt.priceDeltaMinor,
+            ),
+          );
+        }
+      }
+    }
+    return result;
+  }
+
+  int get _unitTotalMinor {
+    final delta = _selectedCartOptions.fold<int>(
+      0,
+      (sum, opt) => sum + opt.priceDeltaMinor,
+    );
+    return _selectedVariant.priceMinor + delta;
+  }
+
+  void _toggleOption(CatalogOptionGroup group, CatalogOption opt) {
+    setState(() {
+      final current = _selections.putIfAbsent(group.id, () => <String>{});
+      if (group.isMultiple) {
+        if (current.contains(opt.id)) {
+          current.remove(opt.id);
+        } else {
+          current.add(opt.id);
+        }
+      } else {
+        if (current.contains(opt.id) && !group.required) {
+          current.clear();
+        } else {
+          current
+            ..clear()
+            ..add(opt.id);
+        }
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final money = widget.snapshot.money;
+    return DraggableScrollableSheet(
+      initialChildSize: 0.72,
+      minChildSize: 0.45,
+      maxChildSize: 0.92,
+      expand: false,
+      builder: (context, scrollController) {
+        return Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          widget.menu.name,
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Choose options before adding to cart',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Close',
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(),
+            Expanded(
+              child: ListView(
+                controller: scrollController,
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+                children: [
+                  if (widget.menu.variants.length > 1) ...[
+                    Text(
+                      'Variant',
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final variant in widget.menu.variants)
+                          ChoiceChip(
+                            label: Text(
+                              '${variant.name} · ${money.format(variant.priceMinor)}',
+                            ),
+                            selected: _selectedVariant.id == variant.id,
+                            onSelected: variantIsSelectable(variant)
+                                ? (_) =>
+                                      setState(() => _selectedVariant = variant)
+                                : null,
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 20),
+                  ],
+                  for (final group in widget.optionGroups) ...[
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            group.name,
+                            style: Theme.of(context).textTheme.titleSmall,
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: group.required
+                                ? PosColors.accentSoft
+                                : PosColors.surfaceMuted,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            group.required ? 'Required' : 'Optional',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: group.required
+                                  ? PosColors.accent
+                                  : PosColors.muted,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    for (final opt in group.options)
+                      Builder(
+                        builder: (context) {
+                          final selected =
+                              _selections[group.id]?.contains(opt.id) ?? false;
+                          return InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () => _toggleOption(group, opt),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 10,
+                                horizontal: 4,
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    group.isMultiple
+                                        ? (selected
+                                              ? Icons.check_box
+                                              : Icons.check_box_outline_blank)
+                                        : (selected
+                                              ? Icons.radio_button_checked
+                                              : Icons.radio_button_unchecked),
+                                    color: selected
+                                        ? PosColors.accent
+                                        : PosColors.muted,
+                                    size: 22,
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Text(
+                                      opt.name,
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.bodyMedium,
+                                    ),
+                                  ),
+                                  if (opt.priceDeltaMinor > 0)
+                                    Text(
+                                      '+${money.format(opt.priceDeltaMinor)}',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                        color: PosColors.accent,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    const SizedBox(height: 16),
+                  ],
+                ],
+              ),
+            ),
+            SafeArea(
+              top: false,
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 14),
+                decoration: const BoxDecoration(
+                  color: PosColors.surface,
+                  border: Border(top: BorderSide(color: PosColors.border)),
+                ),
+                child: FilledButton(
+                  onPressed: _canSubmit
+                      ? () => Navigator.of(context).pop(
+                          _OptionSelectionResult(
+                            variant: _selectedVariant,
+                            selectedOptions: _selectedCartOptions,
+                          ),
+                        )
+                      : null,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Text('Add to cart'),
+                      const SizedBox(width: 8),
+                      Text('· ${money.format(_unitTotalMinor)}'),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

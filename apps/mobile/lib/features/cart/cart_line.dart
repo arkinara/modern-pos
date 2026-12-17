@@ -1,5 +1,20 @@
 import '../../core/formatting/money.dart';
 
+/// One selected option on a cart line (e.g. Pilihan Mie: Mie Telor +Rp 2.000).
+class SelectedCartOption {
+  const SelectedCartOption({
+    required this.optionId,
+    required this.groupName,
+    required this.optionName,
+    required this.priceDeltaMinor,
+  });
+
+  final String optionId;
+  final String groupName;
+  final String optionName;
+  final int priceDeltaMinor;
+}
+
 /// One unsent cart line. The line keeps the price observed when it was added;
 /// the server remains authoritative for the final quote in #12.
 class CartLine {
@@ -12,6 +27,7 @@ class CartLine {
     required this.quantity,
     required this.currency,
     required this.currencyExponent,
+    this.selectedOptions = const [],
   });
 
   static const maxQuantity = 999;
@@ -24,6 +40,7 @@ class CartLine {
   final int quantity;
   final String currency;
   final int currencyExponent;
+  final List<SelectedCartOption> selectedOptions;
 
   int get subtotalMinor => unitPriceMinor * quantity;
 
@@ -40,6 +57,7 @@ class CartLine {
       quantity: quantity ?? this.quantity,
       currency: currency,
       currencyExponent: currencyExponent,
+      selectedOptions: selectedOptions,
     );
   }
 

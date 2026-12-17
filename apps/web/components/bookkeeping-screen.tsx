@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { DatePicker } from '@/components/ui/date-picker';
 import { api } from '@/lib/api';
 import { apiErrorCode, describeReportError } from '@/lib/api-errors';
 import { useActiveOutletId } from '@/lib/use-active-outlet';
@@ -291,26 +292,28 @@ export function BookkeepingScreen() {
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <div className="grid gap-4 sm:grid-cols-2 lg:max-w-2xl">
-            <label className="flex flex-col gap-1 text-sm font-medium text-text">
-              From
-              <input
-                type="date"
-                className={inputClass}
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="bookkeeping-date-from" className="text-sm font-medium text-text">
+                From
+              </label>
+              <DatePicker
+                id="bookkeeping-date-from"
                 value={from}
                 max={to || undefined}
-                onChange={(event) => setFrom(event.target.value)}
+                onChange={setFrom}
               />
-            </label>
-            <label className="flex flex-col gap-1 text-sm font-medium text-text">
-              To
-              <input
-                type="date"
-                className={inputClass}
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="bookkeeping-date-to" className="text-sm font-medium text-text">
+                To
+              </label>
+              <DatePicker
+                id="bookkeeping-date-to"
                 value={to}
                 min={from || undefined}
-                onChange={(event) => setTo(event.target.value)}
+                onChange={setTo}
               />
-            </label>
+            </div>
           </div>
           {from && to && from > to ? (
             <p className="text-sm text-danger" role="alert">
@@ -482,15 +485,16 @@ export function BookkeepingScreen() {
               placeholder="100000"
             />
           </label>
-          <label className="flex flex-col gap-1 text-sm font-medium text-text">
-            Incurred on
-            <input
-              type="date"
-              className={inputClass}
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="bookkeeping-expense-date" className="text-sm font-medium text-text">
+              Incurred on
+            </label>
+            <DatePicker
+              id="bookkeeping-expense-date"
               value={expenseDate}
-              onChange={(event) => setExpenseDate(event.target.value)}
+              onChange={setExpenseDate}
             />
-          </label>
+          </div>
           <label className="flex flex-col gap-1 text-sm font-medium text-text">
             Note
             <input

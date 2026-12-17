@@ -51,7 +51,7 @@ export interface ApiClient {
   ): Promise<ApiSchemas['Category']>;
   listMenu(
     outletId: string,
-    query?: { cursor?: string; limit?: number; search?: string },
+    query?: { cursor?: string; limit?: number; search?: string; categoryId?: string },
   ): Promise<ApiSchemas['MenuPage']>;
   createMenu(outletId: string, menu: ApiSchemas['MenuWrite']): Promise<ApiSchemas['Menu']>;
   updateMenu(

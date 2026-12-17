@@ -3,7 +3,9 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsNotEmpty,
+  IsOptional,
   IsString,
   IsUUID,
   MaxLength,
@@ -19,6 +21,12 @@ export class MenuCreateDto {
   @MaxLength(200)
   name!: string;
 
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(64)
+  code?: string;
+
   @Transform(trim)
   @IsString()
   @MaxLength(2000)
@@ -26,6 +34,14 @@ export class MenuCreateDto {
 
   @IsUUID()
   categoryId!: string;
+
+  @IsOptional()
+  @IsBoolean()
+  taxable?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  serviceChargeable?: boolean;
 
   @IsArray()
   @ArrayMinSize(1)

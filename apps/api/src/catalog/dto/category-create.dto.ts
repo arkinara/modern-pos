@@ -1,5 +1,5 @@
 import { Transform } from 'class-transformer';
-import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
+import { IsNotEmpty, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import { trim } from '../../common/transforms';
 
 export class CategoryCreateDto {
@@ -8,4 +8,8 @@ export class CategoryCreateDto {
   @IsNotEmpty()
   @MaxLength(200)
   name!: string;
+
+  @IsOptional()
+  @IsUUID()
+  parentId?: string;
 }

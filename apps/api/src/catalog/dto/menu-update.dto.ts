@@ -1,5 +1,14 @@
 import { Transform } from 'class-transformer';
-import { IsInt, IsNotEmpty, IsString, IsUUID, MaxLength, Min } from 'class-validator';
+import {
+  IsBoolean,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  IsUUID,
+  MaxLength,
+  Min,
+} from 'class-validator';
 import { trim } from '../../common/transforms';
 
 export class MenuUpdateDto {
@@ -9,6 +18,12 @@ export class MenuUpdateDto {
   @MaxLength(200)
   name!: string;
 
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(64)
+  code?: string;
+
   @Transform(trim)
   @IsString()
   @MaxLength(2000)
@@ -16,6 +31,14 @@ export class MenuUpdateDto {
 
   @IsUUID()
   categoryId!: string;
+
+  @IsOptional()
+  @IsBoolean()
+  taxable?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  serviceChargeable?: boolean;
 
   @IsInt()
   @Min(1)

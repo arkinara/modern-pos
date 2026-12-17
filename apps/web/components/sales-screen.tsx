@@ -9,6 +9,7 @@ import { ConfirmDialog } from '@/components/confirm-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { DatePicker } from '@/components/ui/date-picker';
 import { Drawer } from '@/components/ui/drawer';
 import { api } from '@/lib/api';
 import { describeReversalError, describeReportError } from '@/lib/api-errors';
@@ -799,25 +800,65 @@ function SaleDetail({
                   </tr>
                 </thead>
                 <tbody>
-                  {sale.lines.map((line) => (
-                    <tr key={line.id} className="border-t border-border align-top">
-                      <td className="px-4 py-3">
-                        <span className="font-medium text-text">{line.name}</span>
-                        {line.variantName ? (
-                          <span className="block text-xs text-muted">{line.variantName}</span>
-                        ) : null}
-                      </td>
-                      <td className="px-4 py-3 text-right tabular-nums text-text">
-                        {formatQuantity(line.quantity)}
-                      </td>
-                      <td className="px-4 py-3 text-right tabular-nums text-text">
-                        {formatMoney(line.unitPriceMinor, sale.currency, sale.currencyExponent)}
-                      </td>
-                      <td className="px-4 py-3 text-right tabular-nums text-text">
-                        {formatMoney(line.lineSubtotalMinor, sale.currency, sale.currencyExponent)}
-                      </td>
-                    </tr>
-                  ))}
+                  {sale.lines.map((line) => {
+                    const mods =
+                      (
+                        line as typeof line & {
+                          modifiers?: {
+                            modifierId: string;
+                            name: string;
+                            quantity: number;
+                            priceDeltaMinor: number;
+                            lineDeltaMinor: number;
+                          }[];
+                        }
+                      ).modifiers ?? [];
+                    return (
+                      <tr key={line.id} className="border-t border-border align-top">
+                        <td className="px-4 py-3">
+                          <span className="font-medium text-text">{line.name}</span>
+                          {line.variantName && line.variantName !== 'Default' ? (
+                            <span className="block text-xs text-muted">{line.variantName}</span>
+                          ) : null}
+                          {mods.length > 0 ? (
+                            <ul className="mt-1.5 flex flex-col gap-1 border-l-2 border-border pl-2.5 text-xs text-muted">
+                              {mods.map((mod) => (
+                                <li
+                                  key={mod.modifierId}
+                                  className="flex items-center justify-between gap-3"
+                                >
+                                  <span>{mod.name}</span>
+                                  {mod.priceDeltaMinor > 0 ? (
+                                    <span className="pos-tabular font-medium text-text">
+                                      +
+                                      {formatMoney(
+                                        mod.lineDeltaMinor,
+                                        sale.currency,
+                                        sale.currencyExponent,
+                                      )}
+                                    </span>
+                                  ) : null}
+                                </li>
+                              ))}
+                            </ul>
+                          ) : null}
+                        </td>
+                        <td className="px-4 py-3 text-right tabular-nums text-text">
+                          {formatQuantity(line.quantity)}
+                        </td>
+                        <td className="px-4 py-3 text-right tabular-nums text-text">
+                          {formatMoney(line.unitPriceMinor, sale.currency, sale.currencyExponent)}
+                        </td>
+                        <td className="px-4 py-3 text-right font-medium tabular-nums text-text">
+                          {formatMoney(
+                            line.lineSubtotalMinor,
+                            sale.currency,
+                            sale.currencyExponent,
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -1031,26 +1072,28 @@ export function SalesScreen() {
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <div className="grid gap-4 sm:grid-cols-2 lg:max-w-2xl">
-            <label className="flex flex-col gap-1 text-sm font-medium text-text">
-              From
-              <input
-                type="date"
-                className={inputClass}
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="sales-date-from" className="text-sm font-medium text-text">
+                From
+              </label>
+              <DatePicker
+                id="sales-date-from"
                 value={from}
                 max={to || undefined}
-                onChange={(event) => setFrom(event.target.value)}
+                onChange={setFrom}
               />
-            </label>
-            <label className="flex flex-col gap-1 text-sm font-medium text-text">
-              To
-              <input
-                type="date"
-                className={inputClass}
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="sales-date-to" className="text-sm font-medium text-text">
+                To
+              </label>
+              <DatePicker
+                id="sales-date-to"
                 value={to}
                 min={from || undefined}
-                onChange={(event) => setTo(event.target.value)}
+                onChange={setTo}
               />
-            </label>
+            </div>
             <label className="flex flex-col gap-1 text-sm font-medium text-text sm:col-span-2">
               Sale reference
               <div className="flex gap-2">

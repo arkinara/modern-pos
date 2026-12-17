@@ -45,6 +45,7 @@ class HttpCatalogRepository implements CatalogRepository {
     }
 
     final menus = <Menu>[];
+    final optionGroupsByMenuId = <String, List<CatalogOptionGroup>>{};
     String? cursor;
     for (var page = 0; page < _maxPages; page++) {
       final response = await _dio.get<dynamic>(
@@ -57,6 +58,19 @@ class HttpCatalogRepository implements CatalogRepository {
         throw const FormatException('Invalid catalog response');
       }
       menus.addAll(parsed.items);
+      if (response.data is Map && response.data['items'] is List) {
+        for (final rawItem in response.data['items'] as List) {
+          if (rawItem is Map && rawItem['id'] != null && rawItem['optionGroups'] is List) {
+            final groups = (rawItem['optionGroups'] as List)
+                .map(CatalogOptionGroup.fromJson)
+                .whereType<CatalogOptionGroup>()
+                .toList(growable: false);
+            if (groups.isNotEmpty) {
+              optionGroupsByMenuId[rawItem['id'].toString()] = groups;
+            }
+          }
+        }
+      }
       final next = parsed.nextCursor;
       if (next == null || next == cursor) {
         break;
@@ -69,6 +83,7 @@ class HttpCatalogRepository implements CatalogRepository {
       menus: menus,
       currency: settings.currency,
       currencyExponent: settings.currencyExponent,
+      optionGroupsByMenuId: optionGroupsByMenuId,
     );
   }
 }

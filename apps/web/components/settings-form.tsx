@@ -13,6 +13,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { describeApiError, isVersionConflict } from '@/lib/api-errors';
 import { api } from '@/lib/api';
 import { useRegisterUnsavedChanges } from '@/lib/active-outlet';
+import { cn } from '@/lib/utils';
 
 const settingsSchema = z.object({
   businessName: z
@@ -48,7 +49,15 @@ const settingsSchema = z.object({
     .number({ error: 'Service rate must be a number.' })
     .min(0, 'Service rate cannot be negative.')
     .max(100, 'Service rate cannot exceed 100%.'),
-});
+  taxIncludesServiceCharge: z.boolean(),
+  roundingEnabled: z.boolean(),
+  cashPaymentEnabled: z.boolean(),
+  qrisPaymentEnabled: z.boolean(),
+})
+  .refine((data) => data.cashPaymentEnabled || data.qrisPaymentEnabled, {
+    message: 'Enable at least one payment method for this outlet.',
+    path: ['cashPaymentEnabled'],
+  });
 
 type SettingsFormValues = z.infer<typeof settingsSchema>;
 type Feedback = { tone: 'success' | 'error'; message: string; action?: 'reload' };
@@ -57,6 +66,12 @@ const inputClass =
   'h-12 w-full rounded-control border border-control bg-surface px-3 text-sm text-text placeholder:text-muted disabled:cursor-not-allowed disabled:bg-surface-muted';
 
 function defaultsFor(settings: ApiSchemas['Settings']): SettingsFormValues {
+  const ext = settings as ApiSchemas['Settings'] & {
+    taxIncludesServiceCharge?: boolean;
+    roundingEnabled?: boolean;
+    cashPaymentEnabled?: boolean;
+    qrisPaymentEnabled?: boolean;
+  };
   return {
     businessName: settings.businessName,
     currency: settings.currency,
@@ -66,6 +81,10 @@ function defaultsFor(settings: ApiSchemas['Settings']): SettingsFormValues {
     receiptAddress: settings.receiptAddress,
     taxPercent: settings.taxBps / 100,
     servicePercent: settings.serviceBps / 100,
+    taxIncludesServiceCharge: ext.taxIncludesServiceCharge ?? false,
+    roundingEnabled: ext.roundingEnabled ?? false,
+    cashPaymentEnabled: ext.cashPaymentEnabled ?? true,
+    qrisPaymentEnabled: ext.qrisPaymentEnabled ?? true,
   };
 }
 
@@ -96,12 +115,19 @@ export function SettingsForm({
     register,
     handleSubmit,
     reset,
+    watch,
+    setValue,
     formState: { errors, isDirty, isSubmitting },
   } = useForm<SettingsFormValues>({
     resolver: zodResolver(settingsSchema),
     defaultValues: defaultsFor(settings),
     shouldFocusError: true,
   });
+
+  const taxIncludesServiceCharge = watch('taxIncludesServiceCharge');
+  const roundingEnabled = watch('roundingEnabled');
+  const cashPaymentEnabled = watch('cashPaymentEnabled');
+  const qrisPaymentEnabled = watch('qrisPaymentEnabled');
 
   useEffect(() => {
     reset(defaultsFor(settings));
@@ -126,7 +152,7 @@ export function SettingsForm({
 
     setFeedback(null);
 
-    const payload: ApiSchemas['SettingsUpdate'] = {
+    const payload = {
       businessName: values.businessName.trim(),
       currency: values.currency.trim().toUpperCase(),
       timezone: values.timezone.trim(),
@@ -135,8 +161,12 @@ export function SettingsForm({
       receiptAddress: values.receiptAddress.trim(),
       taxBps: Math.round(values.taxPercent * 100),
       serviceBps: Math.round(values.servicePercent * 100),
+      taxIncludesServiceCharge: values.taxIncludesServiceCharge,
+      roundingEnabled: values.roundingEnabled,
+      cashPaymentEnabled: values.cashPaymentEnabled,
+      qrisPaymentEnabled: values.qrisPaymentEnabled,
       version: settings.version,
-    };
+    } as ApiSchemas['SettingsUpdate'];
 
     try {
       const saved = await api.updateSettings(settings.outletId, payload);
@@ -375,11 +405,144 @@ export function SettingsForm({
             <FieldError id="servicePercent" message={errors.servicePercent?.message} />
           </div>
 
+          <div className="flex flex-col gap-2 md:col-span-2">
+            <span className="text-sm font-medium text-text">Tax inclusive of service charge</span>
+            <p className="text-xs text-muted">
+              When enabled, tax is calculated on subtotal plus service charge.
+            </p>
+            <div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={taxIncludesServiceCharge}
+                disabled={!canEdit}
+                onClick={() =>
+                  setValue('taxIncludesServiceCharge', !taxIncludesServiceCharge, {
+                    shouldDirty: true,
+                  })
+                }
+                className="inline-flex min-h-10 cursor-pointer items-center gap-2.5 text-sm font-medium text-text disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'relative inline-block h-5 w-9 rounded-full transition-colors',
+                    taxIncludesServiceCharge ? 'bg-accent' : 'bg-border',
+                  )}
+                >
+                  <span
+                    className={cn(
+                      'absolute top-0.5 block size-4 rounded-full bg-surface shadow-xs transition-all',
+                      taxIncludesServiceCharge ? 'left-4.5' : 'left-0.5',
+                    )}
+                  />
+                </span>
+                <span>{taxIncludesServiceCharge ? 'Yes' : 'No'}</span>
+              </button>
+            </div>
+          </div>
+
           <div className="flex flex-wrap items-center gap-3 md:col-span-2">
             <span className="text-sm text-muted">Pricing mode</span>
             <Badge tone="neutral">Exclusive · taxes added by the server</Badge>
             <span className="text-xs text-muted">Settings version {settings.version}</span>
           </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Rounding settings</CardTitle>
+          <CardDescription>
+            Control whether final bill totals are rounded at checkout for this outlet.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <fieldset className="flex flex-col gap-3" disabled={!canEdit}>
+            <legend className="text-sm font-medium text-text">Enable rounding</legend>
+            <div className="flex flex-wrap items-center gap-6">
+              <label className="inline-flex min-h-10 cursor-pointer items-center gap-2 text-sm text-text">
+                <input
+                  type="radio"
+                  name="roundingEnabled"
+                  checked={roundingEnabled === true}
+                  onChange={() => setValue('roundingEnabled', true, { shouldDirty: true })}
+                  className="size-4 accent-[var(--pos-accent)]"
+                />
+                Yes
+              </label>
+              <label className="inline-flex min-h-10 cursor-pointer items-center gap-2 text-sm text-text">
+                <input
+                  type="radio"
+                  name="roundingEnabled"
+                  checked={roundingEnabled === false}
+                  onChange={() => setValue('roundingEnabled', false, { shouldDirty: true })}
+                  className="size-4 accent-[var(--pos-accent)]"
+                />
+                No
+              </label>
+            </div>
+          </fieldset>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Payment methods</CardTitle>
+          <CardDescription>
+            Choose which payment methods cashiers can accept at this outlet.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-5">
+          <div className="flex flex-col gap-2">
+            <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted">Cash</p>
+            <label className="flex min-h-12 cursor-pointer items-start gap-3 rounded-control border border-border bg-surface-tint px-4 py-3 text-sm text-text">
+              <input
+                type="checkbox"
+                disabled={!canEdit}
+                checked={cashPaymentEnabled}
+                onChange={(event) =>
+                  setValue('cashPaymentEnabled', event.target.checked, {
+                    shouldDirty: true,
+                    shouldValidate: true,
+                  })
+                }
+                className="mt-0.5 size-4 rounded border-control accent-[var(--pos-accent)]"
+              />
+              <span>
+                <span className="block font-medium text-text">Cash</span>
+                <span className="block text-xs text-muted">
+                  Accept physical cash and track drawer balance in shifts.
+                </span>
+              </span>
+            </label>
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted">Non-cash</p>
+            <label className="flex min-h-12 cursor-pointer items-start gap-3 rounded-control border border-border bg-surface-tint px-4 py-3 text-sm text-text">
+              <input
+                type="checkbox"
+                disabled={!canEdit}
+                checked={qrisPaymentEnabled}
+                onChange={(event) =>
+                  setValue('qrisPaymentEnabled', event.target.checked, {
+                    shouldDirty: true,
+                    shouldValidate: true,
+                  })
+                }
+                className="mt-0.5 size-4 rounded border-control accent-[var(--pos-accent)]"
+              />
+              <span>
+                <span className="block font-medium text-text">QRIS (Non-cash)</span>
+                <span className="block text-xs text-muted">
+                  Record externally confirmed QRIS / non-cash transfers at checkout.
+                </span>
+              </span>
+            </label>
+          </div>
+
+          <FieldError id="paymentMethods" message={errors.cashPaymentEnabled?.message} />
         </CardContent>
       </Card>
 

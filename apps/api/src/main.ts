@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import { type INestApplication, RequestMethod, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
 import { AppModule } from './app.module';
 import { ApiExceptionFilter } from './common/api-exception.filter';
@@ -12,6 +13,10 @@ export async function bootstrap(
 ): Promise<void> {
   const runtime = validateRuntimeConfig();
   const app = await createApp();
+
+  if ('useBodyParser' in app && typeof (app as NestExpressApplication).useBodyParser === 'function') {
+    (app as NestExpressApplication).useBodyParser('json', { limit: '10mb' });
+  }
 
   app.use(cookieParser());
   app.useGlobalPipes(

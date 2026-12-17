@@ -46,6 +46,11 @@ enum StockMovementType {
   CHANNEL_ORDER_CANCEL
 }
 
+enum OptionSelectionType {
+  SINGLE
+  MULTIPLE
+}
+
 enum PurchaseOrderState {
   OPEN
   PARTIALLY_RECEIVED
@@ -231,6 +236,7 @@ model Business {
   users            User[]
   categories       Category[]
   menuItems        MenuItem[]
+  optionGroups     OptionGroup[]
   stockItems       StockItem[]
   recipeVersions   RecipeVersion[]
   orders           Order[]
@@ -280,9 +286,13 @@ model Outlet {
   receiptAddress   String   @default("")
   receiptHeader    String   @default("")
   receiptFooter    String   @default("")
-  taxBps           Int      @default(0)
-  serviceBps       Int      @default(0)
-  pricingMode      String   @default("EXCLUSIVE")
+  taxBps                   Int      @default(0)
+  serviceBps               Int      @default(0)
+  taxIncludesServiceCharge Boolean  @default(false)
+  roundingEnabled          Boolean  @default(false)
+  cashPaymentEnabled       Boolean  @default(true)
+  qrisPaymentEnabled       Boolean  @default(true)
+  pricingMode              String   @default("EXCLUSIVE")
   version          Int      @default(1)
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
@@ -396,6 +406,7 @@ model Session {
 model Category {
   id         String    @id @default(uuid()) @db.Uuid
   businessId String    @db.Uuid
+  parentId   String?   @db.Uuid
   name       String
   sortOrder  Int       @default(0)
   archivedAt DateTime?
@@ -403,30 +414,38 @@ model Category {
   updatedAt  DateTime  @updatedAt
 
   business  Business   @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  parent    Category?  @relation("CategoryHierarchy", fields: [parentId, businessId], references: [id, businessId], onDelete: Restrict)
+  children  Category[] @relation("CategoryHierarchy")
   menuItems MenuItem[]
 
   @@unique([id, businessId])
   @@index([businessId, archivedAt])
+  @@index([businessId, parentId])
   @@map("categories")
 }
 
 model MenuItem {
-  id          String    @id @default(uuid()) @db.Uuid
-  businessId  String    @db.Uuid
-  categoryId  String    @db.Uuid
-  name        String
-  description String    @default("")
-  revision    Int       @default(1)
-  archivedAt  DateTime?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  id                String    @id @default(uuid()) @db.Uuid
+  businessId        String    @db.Uuid
+  categoryId        String    @db.Uuid
+  code              String?
+  name              String
+  description       String    @default("")
+  taxable           Boolean   @default(true)
+  serviceChargeable Boolean   @default(true)
+  revision          Int       @default(1)
+  archivedAt        DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
   business  Business           @relation(fields: [businessId], references: [id], onDelete: Cascade)
   category  Category           @relation(fields: [categoryId, businessId], references: [id, businessId])
-  variants  MenuVariant[]
-  modifiers MenuItemModifier[]
+  variants      MenuVariant[]
+  modifiers     MenuItemModifier[]
+  optionGroups  MenuItemOptionGroup[]
   stationRoutes StationRoute[]
 
+  @@unique([businessId, code])
   @@index([businessId, archivedAt])
   @@index([categoryId])
   @@map("menu_items")
@@ -477,6 +496,57 @@ model MenuItemModifier {
   @@index([menuItemId, active])
   @@index([businessId])
   @@map("menu_item_modifiers")
+}
+
+model OptionGroup {
+  id            String              @id @default(uuid()) @db.Uuid
+  businessId    String              @db.Uuid
+  name          String
+  selectionType OptionSelectionType @default(SINGLE)
+  required      Boolean             @default(false)
+  minSelect     Int                 @default(0)
+  maxSelect     Int?
+  isTemplate    Boolean             @default(true)
+  archivedAt    DateTime?
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+
+  business  Business              @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  options   OptionGroupOption[]
+  menuLinks MenuItemOptionGroup[]
+
+  @@index([businessId, isTemplate, archivedAt])
+  @@map("option_groups")
+}
+
+model OptionGroupOption {
+  id              String   @id @default(uuid()) @db.Uuid
+  optionGroupId   String   @db.Uuid
+  name            String
+  priceDeltaMinor BigInt   @default(0)
+  sortOrder       Int      @default(0)
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  optionGroup OptionGroup @relation(fields: [optionGroupId], references: [id], onDelete: Cascade)
+
+  @@index([optionGroupId, sortOrder])
+  @@map("option_group_options")
+}
+
+model MenuItemOptionGroup {
+  menuItemId    String   @db.Uuid
+  optionGroupId String   @db.Uuid
+  sortOrder     Int      @default(0)
+  createdAt     DateTime @default(now())
+
+  menuItem    MenuItem    @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+  optionGroup OptionGroup @relation(fields: [optionGroupId], references: [id], onDelete: Cascade)
+
+  @@id([menuItemId, optionGroupId])
+  @@index([optionGroupId])
+  @@map("menu_item_option_groups")
 }
 
 model OutletMenu {

@@ -1,18 +1,27 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma, Role, StockPolicy } from '@prisma/client';
+import { OptionSelectionType, Prisma, Role, StockPolicy } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { apiError } from '../common/api-error';
 import { PrismaService } from '../prisma/prisma.service';
 import { CategoryCreateDto } from './dto/category-create.dto';
+import { CategoryUpdateDto } from './dto/category-update.dto';
 import { CatalogArchiveDto } from './dto/catalog-archive.dto';
 import { MenuCreateDto } from './dto/menu-create.dto';
+import { MenuImportDto } from './dto/menu-import.dto';
 import { MenuListQueryDto } from './dto/menu-list-query.dto';
+import { MenuOptionGroupsSetDto } from './dto/menu-option-groups-set.dto';
 import { MenuUpdateDto } from './dto/menu-update.dto';
 import { MenuVariantUpdateDto } from './dto/menu-variant-update.dto';
+import { OptionGroupCreateDto } from './dto/option-group-create.dto';
+import { OptionGroupUpdateDto } from './dto/option-group-update.dto';
+import { importParsedMenuCatalog, type MenuImportResult } from './catalog-import';
+import { parseMenuSpreadsheet } from './menu-sheet-parser';
 
 export interface CategoryResponse {
   id: string;
   name: string;
+  parentId: string | null;
+  menuCount: number;
   version: number;
   archived: boolean;
 }
@@ -27,14 +36,38 @@ export interface VariantResponse {
   availableUnits: number | null;
 }
 
+export interface OptionGroupOptionResponse {
+  id: string;
+  name: string;
+  priceDeltaMinor: number;
+  sortOrder: number;
+  active: boolean;
+}
+
+export interface OptionGroupResponse {
+  id: string;
+  name: string;
+  selectionType: 'SINGLE' | 'MULTIPLE';
+  required: boolean;
+  minSelect: number;
+  maxSelect: number | null;
+  isTemplate: boolean;
+  linkedMenuCount: number;
+  options: OptionGroupOptionResponse[];
+}
+
 export interface MenuResponse {
   id: string;
+  code: string | null;
   name: string;
   description: string;
   categoryId: string;
+  taxable: boolean;
+  serviceChargeable: boolean;
   revision: number;
   archived: boolean;
   variants: VariantResponse[];
+  optionGroups: OptionGroupResponse[];
 }
 
 export interface MenuPageResponse {
@@ -64,11 +97,18 @@ export class CatalogService {
     const categories = await this.prisma.category.findMany({
       where: { businessId: user.businessId },
       orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+      include: {
+        _count: {
+          select: { menuItems: true },
+        },
+      },
     });
 
     return categories.map((category) => ({
       id: category.id,
       name: category.name,
+      parentId: category.parentId,
+      menuCount: category._count.menuItems,
       version: 1,
       archived: category.archivedAt !== null,
     }));
@@ -81,6 +121,10 @@ export class CatalogService {
   ): Promise<CategoryResponse> {
     await this.requireOutlet(outletId, user.businessId);
 
+    if (dto.parentId) {
+      await this.requireCategory(this.prisma, dto.parentId, user.businessId);
+    }
+
     const last = await this.prisma.category.findFirst({
       where: { businessId: user.businessId },
       orderBy: { sortOrder: 'desc' },
@@ -90,6 +134,7 @@ export class CatalogService {
     const category = await this.prisma.category.create({
       data: {
         businessId: user.businessId,
+        parentId: dto.parentId ?? null,
         name: dto.name,
         sortOrder: (last?.sortOrder ?? 0) + 10,
       },
@@ -98,9 +143,101 @@ export class CatalogService {
     return {
       id: category.id,
       name: category.name,
+      parentId: category.parentId,
+      menuCount: 0,
       version: 1,
       archived: category.archivedAt !== null,
     };
+  }
+
+  async updateCategory(
+    outletId: string,
+    categoryId: string,
+    dto: CategoryUpdateDto,
+    user: AuthenticatedUser,
+  ): Promise<CategoryResponse> {
+    await this.requireOutlet(outletId, user.businessId);
+
+    const existing = await this.prisma.category.findFirst({
+      where: { id: categoryId, businessId: user.businessId },
+    });
+    if (!existing) {
+      throw apiError(404, 'NOT_FOUND', 'Category not found');
+    }
+
+    if (dto.parentId !== undefined && dto.parentId !== null) {
+      if (dto.parentId === categoryId) {
+        throw apiError(400, 'INVALID_PARENT', 'A category cannot be its own parent');
+      }
+      const parent = await this.prisma.category.findFirst({
+        where: { id: dto.parentId, businessId: user.businessId },
+        select: { id: true, parentId: true },
+      });
+      if (!parent) {
+        throw apiError(404, 'NOT_FOUND', 'Parent category not found');
+      }
+      if (parent.parentId !== null) {
+        throw apiError(400, 'INVALID_PARENT', 'Sub-categories cannot be nested more than two levels deep');
+      }
+    }
+
+    const updated = await this.prisma.category.update({
+      where: { id: categoryId },
+      data: {
+        name: dto.name,
+        ...(dto.parentId !== undefined ? { parentId: dto.parentId } : {}),
+      },
+      include: {
+        _count: { select: { menuItems: true } },
+      },
+    });
+
+    return {
+      id: updated.id,
+      name: updated.name,
+      parentId: updated.parentId,
+      menuCount: updated._count.menuItems,
+      version: 1,
+      archived: updated.archivedAt !== null,
+    };
+  }
+
+  async deleteCategory(
+    outletId: string,
+    categoryId: string,
+    user: AuthenticatedUser,
+  ): Promise<void> {
+    await this.requireOutlet(outletId, user.businessId);
+
+    const existing = await this.prisma.category.findFirst({
+      where: { id: categoryId, businessId: user.businessId },
+      include: {
+        _count: {
+          select: { menuItems: true, children: true },
+        },
+      },
+    });
+    if (!existing) {
+      throw apiError(404, 'NOT_FOUND', 'Category not found');
+    }
+
+    if (existing._count.children > 0) {
+      throw apiError(
+        409,
+        'CATEGORY_HAS_CHILDREN',
+        `Delete or move the ${existing._count.children} sub-categor${existing._count.children === 1 ? 'y' : 'ies'} under "${existing.name}" first.`,
+      );
+    }
+
+    if (existing._count.menuItems > 0) {
+      throw apiError(
+        409,
+        'CATEGORY_IN_USE',
+        `Move or remove the ${existing._count.menuItems} menu item${existing._count.menuItems === 1 ? '' : 's'} in "${existing.name}" before deleting it.`,
+      );
+    }
+
+    await this.prisma.category.delete({ where: { id: categoryId } });
   }
 
   async listMenu(
@@ -127,10 +264,19 @@ export class CatalogService {
             archivedAt: null,
             category: { archivedAt: null },
           }),
+      ...(query.categoryId
+        ? {
+            category: {
+              ...(isOwner ? {} : { archivedAt: null }),
+              OR: [{ id: query.categoryId }, { parentId: query.categoryId }],
+            },
+          }
+        : {}),
       ...(search
         ? {
             OR: [
               { name: { contains: search, mode: 'insensitive' as const } },
+              { code: { contains: search, mode: 'insensitive' as const } },
               { description: { contains: search, mode: 'insensitive' as const } },
             ],
           }
@@ -160,9 +306,15 @@ export class CatalogService {
       outletId,
       page.flatMap((row) => row.variants),
     );
+    const optionGroupsByMenu = await this.loadOptionGroupsForMenus(
+      page.map((row) => row.id),
+      isOwner,
+    );
 
     return {
-      items: page.map((row) => this.toMenu(row, availability)),
+      items: page.map((row) =>
+        this.toMenu(row, availability, optionGroupsByMenu.get(row.id) ?? []),
+      ),
       nextCursor: hasMore ? (page[page.length - 1]?.id ?? null) : null,
     };
   }
@@ -181,8 +333,11 @@ export class CatalogService {
         data: {
           businessId: user.businessId,
           categoryId: dto.categoryId,
+          code: dto.code || null,
           name: dto.name,
           description: dto.description,
+          taxable: dto.taxable ?? true,
+          serviceChargeable: dto.serviceChargeable ?? true,
         },
       });
 
@@ -228,8 +383,13 @@ export class CatalogService {
         where: { id: menuId, businessId: user.businessId, revision: dto.revision },
         data: {
           name: dto.name,
+          ...(dto.code !== undefined ? { code: dto.code || null } : {}),
           description: dto.description,
           categoryId: dto.categoryId,
+          ...(dto.taxable !== undefined ? { taxable: dto.taxable } : {}),
+          ...(dto.serviceChargeable !== undefined
+            ? { serviceChargeable: dto.serviceChargeable }
+            : {}),
           revision: { increment: 1 },
         },
       });
@@ -274,6 +434,77 @@ export class CatalogService {
       if (updated.count !== 1) {
         throw apiError(409, 'VERSION_CONFLICT', 'Menu was changed by another request');
       }
+    });
+  }
+
+  async unarchiveMenu(
+    outletId: string,
+    menuId: string,
+    dto: CatalogArchiveDto,
+    user: AuthenticatedUser,
+  ): Promise<void> {
+    await this.requireOutlet(outletId, user.businessId);
+
+    await this.prisma.$transaction(async (tx) => {
+      const existing = await this.findMenuInOutlet(tx, outletId, menuId, user.businessId);
+
+      if (existing.revision !== dto.revision) {
+        throw apiError(409, 'VERSION_CONFLICT', 'Menu was changed by another request');
+      }
+
+      if (existing.archivedAt === null) {
+        return;
+      }
+
+      const updated = await tx.menuItem.updateMany({
+        where: {
+          id: menuId,
+          businessId: user.businessId,
+          revision: dto.revision,
+          archivedAt: { not: null },
+        },
+        data: { archivedAt: null, revision: { increment: 1 } },
+      });
+
+      if (updated.count !== 1) {
+        throw apiError(409, 'VERSION_CONFLICT', 'Menu was changed by another request');
+      }
+    });
+  }
+
+  async deleteMenu(
+    outletId: string,
+    menuId: string,
+    user: AuthenticatedUser,
+  ): Promise<void> {
+    await this.requireOutlet(outletId, user.businessId);
+
+    await this.prisma.$transaction(async (tx) => {
+      const existing = await this.findMenuInOutlet(tx, outletId, menuId, user.businessId);
+
+      if (existing.archivedAt === null) {
+        throw apiError(
+          409,
+          'MENU_NOT_ARCHIVED',
+          'Archive this menu item before deleting it permanently.',
+        );
+      }
+
+      const orderLineCount = await tx.orderLine.count({
+        where: { variant: { menuItemId: menuId } },
+      });
+
+      if (orderLineCount > 0) {
+        throw apiError(
+          409,
+          'MENU_IN_USE',
+          'This menu item has recorded order history and cannot be permanently deleted. Keep it archived instead.',
+        );
+      }
+
+      await tx.menuItem.delete({
+        where: { id: menuId },
+      });
     });
   }
 
@@ -414,17 +645,469 @@ export class CatalogService {
     return this.toMenu(menu, availability);
   }
 
-  private toMenu(menu: MenuRecord, availability: Map<string, number | null>): MenuResponse {
+  async importMenu(
+    outletId: string,
+    dto: MenuImportDto,
+    user: AuthenticatedUser,
+  ): Promise<MenuImportResult> {
+    await this.requireOutlet(outletId, user.businessId);
+    const outlet = await this.prisma.outlet.findFirst({
+      where: { id: outletId, businessId: user.businessId },
+      select: { currencyExponent: true },
+    });
+    if (!outlet) {
+      throw apiError(404, 'NOT_FOUND', 'Outlet not found');
+    }
+
+    const buffer = Buffer.from(dto.contentBase64, 'base64');
+    if (buffer.length === 0) {
+      throw apiError(400, 'INVALID_IMPORT', 'Uploaded file is empty');
+    }
+
+    let parsed;
+    try {
+      parsed = await parseMenuSpreadsheet({
+        buffer,
+        fileName: dto.fileName,
+        sheetName: dto.sheetName,
+        currencyExponent: outlet.currencyExponent,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not parse spreadsheet';
+      throw apiError(400, 'INVALID_IMPORT', message);
+    }
+
+    const dryRun = dto.dryRun ?? false;
+    if (dryRun) {
+      return importParsedMenuCatalog(this.prisma, {
+        businessId: user.businessId,
+        outletId,
+        parsed,
+        dryRun: true,
+      });
+    }
+
+    return this.prisma.$transaction(
+      (tx) =>
+        importParsedMenuCatalog(tx, {
+          businessId: user.businessId,
+          outletId,
+          parsed,
+          dryRun: false,
+        }),
+      { timeout: 60_000 },
+    );
+  }
+
+  async listOptionGroups(
+    outletId: string,
+    user: AuthenticatedUser,
+  ): Promise<OptionGroupResponse[]> {
+    await this.requireOutlet(outletId, user.businessId);
+
+    const groups = await this.prisma.optionGroup.findMany({
+      where: {
+        businessId: user.businessId,
+        isTemplate: true,
+        archivedAt: null,
+      },
+      orderBy: [{ name: 'asc' }, { createdAt: 'asc' }],
+      include: {
+        options: { orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] },
+        _count: { select: { menuLinks: true } },
+      },
+    });
+
+    return groups.map((group) => this.toOptionGroup(group));
+  }
+
+  async createOptionGroup(
+    outletId: string,
+    dto: OptionGroupCreateDto,
+    user: AuthenticatedUser,
+  ): Promise<OptionGroupResponse> {
+    await this.requireOutlet(outletId, user.businessId);
+
+    const selectionType =
+      dto.selectionType === 'MULTIPLE'
+        ? OptionSelectionType.MULTIPLE
+        : OptionSelectionType.SINGLE;
+    const required = dto.required ?? false;
+    const minSelect = dto.minSelect ?? (required ? 1 : 0);
+    const maxSelect = selectionType === OptionSelectionType.SINGLE ? 1 : (dto.maxSelect ?? null);
+
+    const created = await this.prisma.optionGroup.create({
+      data: {
+        businessId: user.businessId,
+        name: dto.name,
+        selectionType,
+        required,
+        minSelect,
+        maxSelect,
+        isTemplate: dto.isTemplate ?? true,
+        options: {
+          create: dto.options.map((opt, index) => ({
+            name: opt.name,
+            priceDeltaMinor: BigInt(opt.priceDeltaMinor),
+            sortOrder: index * 10,
+            active: opt.active ?? true,
+          })),
+        },
+      },
+      include: {
+        options: { orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] },
+        _count: { select: { menuLinks: true } },
+      },
+    });
+
+    return this.toOptionGroup(created);
+  }
+
+  async updateOptionGroup(
+    outletId: string,
+    groupId: string,
+    dto: OptionGroupUpdateDto,
+    user: AuthenticatedUser,
+  ): Promise<OptionGroupResponse> {
+    await this.requireOutlet(outletId, user.businessId);
+
+    const existing = await this.prisma.optionGroup.findFirst({
+      where: { id: groupId, businessId: user.businessId, archivedAt: null },
+      include: {
+        options: { orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] },
+        _count: { select: { menuLinks: true } },
+      },
+    });
+    if (!existing) {
+      throw apiError(404, 'NOT_FOUND', 'Option group not found');
+    }
+
+    const nextName = dto.name ?? existing.name;
+    const nextSelectionType =
+      dto.selectionType === 'MULTIPLE'
+        ? OptionSelectionType.MULTIPLE
+        : dto.selectionType === 'SINGLE'
+          ? OptionSelectionType.SINGLE
+          : existing.selectionType;
+    const nextRequired = dto.required ?? existing.required;
+    const nextMinSelect = dto.minSelect ?? (nextRequired ? 1 : 0);
+    const nextMaxSelect =
+      nextSelectionType === OptionSelectionType.SINGLE
+        ? 1
+        : dto.maxSelect !== undefined
+          ? dto.maxSelect
+          : existing.maxSelect;
+    const nextOptions = dto.options
+      ? dto.options.map((opt, index) => ({
+          id: opt.id,
+          name: opt.name,
+          priceDeltaMinor: BigInt(opt.priceDeltaMinor),
+          sortOrder: index * 10,
+          active: opt.active ?? true,
+        }))
+      : existing.options.map((opt, index) => ({
+          id: opt.id,
+          name: opt.name,
+          priceDeltaMinor: opt.priceDeltaMinor,
+          sortOrder: index * 10,
+          active: opt.active,
+        }));
+
+    // When editing only for one menu on a shared template, clone into a menu-local group and relink.
+    if (dto.scope === 'THIS_MENU_ONLY' && dto.menuId) {
+      const cloned = await this.prisma.$transaction(async (tx) => {
+        const link = await tx.menuItemOptionGroup.findUnique({
+          where: {
+            menuItemId_optionGroupId: {
+              menuItemId: dto.menuId!,
+              optionGroupId: existing.id,
+            },
+          },
+        });
+        if (!link) {
+          throw apiError(404, 'NOT_FOUND', 'Option group is not linked to this menu');
+        }
+
+        const localGroup = await tx.optionGroup.create({
+          data: {
+            businessId: user.businessId,
+            name: nextName,
+            selectionType: nextSelectionType,
+            required: nextRequired,
+            minSelect: nextMinSelect,
+            maxSelect: nextMaxSelect,
+            isTemplate: false,
+            options: {
+              create: nextOptions.map((opt) => ({
+                name: opt.name,
+                priceDeltaMinor: opt.priceDeltaMinor,
+                sortOrder: opt.sortOrder,
+                active: opt.active,
+              })),
+            },
+          },
+          include: {
+            options: { orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] },
+            _count: { select: { menuLinks: true } },
+          },
+        });
+
+        await tx.menuItemOptionGroup.delete({
+          where: {
+            menuItemId_optionGroupId: {
+              menuItemId: dto.menuId!,
+              optionGroupId: existing.id,
+            },
+          },
+        });
+
+        await tx.menuItemOptionGroup.create({
+          data: {
+            menuItemId: dto.menuId!,
+            optionGroupId: localGroup.id,
+            sortOrder: link.sortOrder,
+          },
+        });
+
+        return tx.optionGroup.findUniqueOrThrow({
+          where: { id: localGroup.id },
+          include: {
+            options: { orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] },
+            _count: { select: { menuLinks: true } },
+          },
+        });
+      });
+
+      return this.toOptionGroup(cloned);
+    }
+
+    // Default: update in place (applies to all menus linked to this group).
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await tx.optionGroup.update({
+        where: { id: existing.id },
+        data: {
+          name: nextName,
+          selectionType: nextSelectionType,
+          required: nextRequired,
+          minSelect: nextMinSelect,
+          maxSelect: nextMaxSelect,
+          ...(dto.isTemplate !== undefined ? { isTemplate: dto.isTemplate } : {}),
+        },
+      });
+
+      if (dto.options) {
+        const keepIds = new Set(
+          dto.options.map((opt) => opt.id).filter((id): id is string => Boolean(id)),
+        );
+        const existingIds = new Set(existing.options.map((opt) => opt.id));
+
+        const toDelete = existing.options
+          .filter((opt) => !keepIds.has(opt.id))
+          .map((opt) => opt.id);
+        if (toDelete.length > 0) {
+          await tx.optionGroupOption.deleteMany({
+            where: { id: { in: toDelete }, optionGroupId: existing.id },
+          });
+        }
+
+        for (const [index, opt] of dto.options.entries()) {
+          if (opt.id && existingIds.has(opt.id)) {
+            await tx.optionGroupOption.update({
+              where: { id: opt.id },
+              data: {
+                name: opt.name,
+                priceDeltaMinor: BigInt(opt.priceDeltaMinor),
+                sortOrder: index * 10,
+                active: opt.active ?? true,
+              },
+            });
+          } else {
+            await tx.optionGroupOption.create({
+              data: {
+                optionGroupId: existing.id,
+                name: opt.name,
+                priceDeltaMinor: BigInt(opt.priceDeltaMinor),
+                sortOrder: index * 10,
+                active: opt.active ?? true,
+              },
+            });
+          }
+        }
+      }
+
+      return tx.optionGroup.findUniqueOrThrow({
+        where: { id: existing.id },
+        include: {
+          options: { orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] },
+          _count: { select: { menuLinks: true } },
+        },
+      });
+    });
+
+    return this.toOptionGroup(updated);
+  }
+
+  async deleteOptionGroup(
+    outletId: string,
+    groupId: string,
+    user: AuthenticatedUser,
+  ): Promise<void> {
+    await this.requireOutlet(outletId, user.businessId);
+
+    const existing = await this.prisma.optionGroup.findFirst({
+      where: { id: groupId, businessId: user.businessId, archivedAt: null },
+    });
+    if (!existing) {
+      throw apiError(404, 'NOT_FOUND', 'Option group not found');
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.menuItemOptionGroup.deleteMany({ where: { optionGroupId: groupId } });
+      await tx.optionGroup.update({
+        where: { id: groupId },
+        data: { archivedAt: new Date() },
+      });
+    });
+  }
+
+  async setMenuOptionGroups(
+    outletId: string,
+    menuId: string,
+    dto: MenuOptionGroupsSetDto,
+    user: AuthenticatedUser,
+  ): Promise<OptionGroupResponse[]> {
+    await this.requireOutlet(outletId, user.businessId);
+
+    const menu = await this.prisma.menuItem.findFirst({
+      where: { id: menuId, businessId: user.businessId },
+      select: { id: true },
+    });
+    if (!menu) {
+      throw apiError(404, 'NOT_FOUND', 'Menu item not found');
+    }
+
+    const uniqueIds = [...new Set(dto.optionGroupIds)];
+    if (uniqueIds.length > 0) {
+      const found = await this.prisma.optionGroup.findMany({
+        where: { id: { in: uniqueIds }, businessId: user.businessId, archivedAt: null },
+        select: { id: true },
+      });
+      if (found.length !== uniqueIds.length) {
+        throw apiError(404, 'NOT_FOUND', 'One or more option groups were not found');
+      }
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.menuItemOptionGroup.deleteMany({ where: { menuItemId: menuId } });
+      if (uniqueIds.length > 0) {
+        await tx.menuItemOptionGroup.createMany({
+          data: uniqueIds.map((optionGroupId, index) => ({
+            menuItemId: menuId,
+            optionGroupId,
+            sortOrder: index * 10,
+          })),
+        });
+      }
+    });
+
+    const loaded = await this.loadOptionGroupsForMenus([menuId], true);
+    return loaded.get(menuId) ?? [];
+  }
+
+  private toOptionGroup(
+    group: {
+      id: string;
+      name: string;
+      selectionType: OptionSelectionType;
+      required: boolean;
+      minSelect: number;
+      maxSelect: number | null;
+      isTemplate: boolean;
+      options: {
+        id: string;
+        name: string;
+        priceDeltaMinor: bigint;
+        sortOrder: number;
+        active: boolean;
+      }[];
+      _count?: { menuLinks: number };
+    },
+    activeOnly = false,
+  ): OptionGroupResponse {
+    return {
+      id: group.id,
+      name: group.name,
+      selectionType: group.selectionType,
+      required: group.required,
+      minSelect: group.minSelect,
+      maxSelect: group.maxSelect,
+      isTemplate: group.isTemplate,
+      linkedMenuCount: group._count?.menuLinks ?? 0,
+      options: group.options
+        .filter((opt) => (activeOnly ? opt.active : true))
+        .map((opt) => ({
+          id: opt.id,
+          name: opt.name,
+          priceDeltaMinor: Number(opt.priceDeltaMinor),
+          sortOrder: opt.sortOrder,
+          active: opt.active,
+        })),
+    };
+  }
+
+  private async loadOptionGroupsForMenus(
+    menuIds: string[],
+    includeInactive: boolean,
+  ): Promise<Map<string, OptionGroupResponse[]>> {
+    const result = new Map<string, OptionGroupResponse[]>();
+    if (menuIds.length === 0 || !this.prisma.menuItemOptionGroup) {
+      return result;
+    }
+
+    const links = await this.prisma.menuItemOptionGroup.findMany({
+      where: {
+        menuItemId: { in: menuIds },
+        optionGroup: { archivedAt: null },
+      },
+      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+      include: {
+        optionGroup: {
+          include: {
+            options: { orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] },
+            _count: { select: { menuLinks: true } },
+          },
+        },
+      },
+    });
+
+    for (const link of links) {
+      const list = result.get(link.menuItemId) ?? [];
+      list.push(this.toOptionGroup(link.optionGroup, !includeInactive));
+      result.set(link.menuItemId, list);
+    }
+
+    return result;
+  }
+
+  private toMenu(
+    menu: MenuRecord,
+    availability: Map<string, number | null>,
+    optionGroups: OptionGroupResponse[] = [],
+  ): MenuResponse {
     return {
       id: menu.id,
+      code: menu.code ?? null,
       name: menu.name,
       description: menu.description,
       categoryId: menu.categoryId,
+      taxable: menu.taxable ?? true,
+      serviceChargeable: menu.serviceChargeable ?? true,
       revision: menu.revision,
       archived: menu.archivedAt !== null,
       variants: menu.variants.map((variant) =>
         this.toVariant(variant, availability.get(variant.id) ?? null),
       ),
+      optionGroups,
     };
   }
 
