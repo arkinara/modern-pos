@@ -1,13 +1,15 @@
 import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import { Prisma, StockMovementType } from '@prisma/client';
+import { Prisma, Role, StockMovementType } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { apiError } from '../common/api-error';
 import { PrismaService } from '../prisma/prisma.service';
 import { StockAdjustmentDto } from './dto/stock-adjustment.dto';
 import { StockChangeDto } from './dto/stock-change.dto';
 import { StockCreateDto } from './dto/stock-create.dto';
+import { StockDuplicatesQueryDto } from './dto/stock-duplicates-query.dto';
 import { StockListQueryDto } from './dto/stock-list-query.dto';
+import { StockUpdateDto } from './dto/stock-update.dto';
 import { MovementListQueryDto } from './dto/movement-list-query.dto';
 
 export interface StockResponse {
@@ -18,11 +20,25 @@ export interface StockResponse {
   reorderThreshold: string;
   quantity: string;
   version: number;
+  archived: boolean;
 }
 
 export interface StockPageResponse {
   items: StockResponse[];
   nextCursor: string | null;
+}
+
+export interface DuplicateStockGroupResponse {
+  normalizedName: string;
+  displayName: string;
+  count: number;
+  items: StockResponse[];
+}
+
+export interface DuplicateStockResponse {
+  groups: DuplicateStockGroupResponse[];
+  totalGroups: number;
+  totalItems: number;
 }
 
 export interface MovementResponse {
@@ -130,9 +146,11 @@ export class StockService {
     const limit = query.limit ?? 25;
     const search = query.search?.trim();
 
+    const isOwner = user.role === Role.OWNER;
     const rows = await this.prisma.stockItem.findMany({
       where: {
         businessId: user.businessId,
+        ...(isOwner ? {} : { archivedAt: null }),
         ...(search ? { name: { contains: search, mode: 'insensitive' as const } } : {}),
       },
       orderBy: [{ name: 'asc' }, { id: 'asc' }],
@@ -160,9 +178,100 @@ export class StockService {
           reorderThreshold: row.reorderThreshold.toFixed(row.quantityScale),
           quantity: (balance?.quantity ?? ZERO).toFixed(row.quantityScale),
           version: balance?.version ?? 1,
+          archived: Boolean(row.archivedAt),
         };
       }),
       nextCursor: hasMore ? (page[page.length - 1]?.id ?? null) : null,
+    };
+  }
+
+  async listDuplicates(
+    outletId: string,
+    query: StockDuplicatesQueryDto,
+    user: AuthenticatedUser,
+  ): Promise<DuplicateStockResponse> {
+    await this.requireOutlet(this.prisma, outletId, user.businessId);
+
+    const search = query.search?.trim().toLowerCase() ?? '';
+    const rows = await this.prisma.stockItem.findMany({
+      where: {
+        businessId: user.businessId,
+        archivedAt: null,
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      include: {
+        balances: {
+          where: { outletId },
+          select: { quantity: true, version: true },
+        },
+      },
+    });
+
+    const grouped = new Map<string, typeof rows>();
+    for (const row of rows) {
+      const normalized = row.name.trim().replace(/\s+/g, ' ').toLowerCase();
+      if (!normalized) {
+        continue;
+      }
+      const list = grouped.get(normalized) ?? [];
+      list.push(row);
+      grouped.set(normalized, list);
+    }
+
+    const duplicateEntries: [string, typeof rows][] = [];
+    for (const [normalizedName, groupRows] of grouped.entries()) {
+      if (groupRows.length < 2) {
+        continue;
+      }
+      if (search) {
+        const matchesGroup = groupRows.some(
+          (row) =>
+            row.name.toLowerCase().includes(search) ||
+            row.baseUnit.toLowerCase().includes(search),
+        );
+        if (!matchesGroup) {
+          continue;
+        }
+      }
+      groupRows.sort((a, b) => {
+        const byCreated = (a.createdAt?.getTime?.() ?? 0) - (b.createdAt?.getTime?.() ?? 0);
+        if (byCreated !== 0) {
+          return byCreated;
+        }
+        return a.id.localeCompare(b.id);
+      });
+      duplicateEntries.push([normalizedName, groupRows]);
+    }
+
+    duplicateEntries.sort(([a], [b]) => a.localeCompare(b));
+
+    const groups: DuplicateStockGroupResponse[] = duplicateEntries.map(
+      ([normalizedName, groupRows]) => ({
+        normalizedName,
+        displayName: groupRows[0]!.name.trim(),
+        count: groupRows.length,
+        items: groupRows.map((row) => {
+          const balance = row.balances[0];
+          return {
+            id: row.id,
+            name: row.name,
+            baseUnit: row.baseUnit,
+            quantityScale: row.quantityScale,
+            reorderThreshold: row.reorderThreshold.toFixed(row.quantityScale),
+            quantity: (balance?.quantity ?? ZERO).toFixed(row.quantityScale),
+            version: balance?.version ?? 1,
+            archived: Boolean(row.archivedAt),
+          };
+        }),
+      }),
+    );
+
+    const totalItems = groups.reduce((sum, group) => sum + group.items.length, 0);
+
+    return {
+      groups,
+      totalGroups: groups.length,
+      totalItems,
     };
   }
 
@@ -199,7 +308,181 @@ export class StockService {
       reorderThreshold: item.reorderThreshold.toFixed(item.quantityScale),
       quantity: ZERO.toFixed(item.quantityScale),
       version: 1,
+      archived: false,
     };
+  }
+
+  async update(
+    outletId: string,
+    stockItemId: string,
+    dto: StockUpdateDto,
+    user: AuthenticatedUser,
+  ): Promise<StockResponse> {
+    await this.requireOutlet(this.prisma, outletId, user.businessId);
+
+    const existing = await this.prisma.stockItem.findFirst({
+      where: { id: stockItemId, businessId: user.businessId },
+      include: {
+        balances: {
+          where: { outletId },
+          select: { quantity: true, version: true },
+        },
+      },
+    });
+
+    if (!existing) {
+      throw apiError(404, 'NOT_FOUND', 'Stock item not found');
+    }
+
+    if (fractionDigits(dto.reorderThreshold) > existing.quantityScale) {
+      throw apiError(
+        400,
+        'VALIDATION_ERROR',
+        'reorderThreshold has more decimals than quantityScale allows',
+      );
+    }
+
+    const updated = await this.prisma.stockItem.update({
+      where: { id: stockItemId },
+      data: {
+        name: dto.name,
+        reorderThreshold: new Prisma.Decimal(dto.reorderThreshold),
+      },
+      include: {
+        balances: {
+          where: { outletId },
+          select: { quantity: true, version: true },
+        },
+      },
+    });
+
+    const balance = updated.balances[0];
+    return {
+      id: updated.id,
+      name: updated.name,
+      baseUnit: updated.baseUnit,
+      quantityScale: updated.quantityScale,
+      reorderThreshold: updated.reorderThreshold.toFixed(updated.quantityScale),
+      quantity: (balance?.quantity ?? ZERO).toFixed(updated.quantityScale),
+      version: balance?.version ?? 1,
+      archived: Boolean(updated.archivedAt),
+    };
+  }
+
+  async archive(
+    outletId: string,
+    stockItemId: string,
+    user: AuthenticatedUser,
+  ): Promise<void> {
+    await this.requireOutlet(this.prisma, outletId, user.businessId);
+
+    const existing = await this.prisma.stockItem.findFirst({
+      where: { id: stockItemId, businessId: user.businessId },
+      select: { id: true, archivedAt: true },
+    });
+
+    if (!existing) {
+      throw apiError(404, 'NOT_FOUND', 'Stock item not found');
+    }
+
+    if (existing.archivedAt !== null) {
+      return;
+    }
+
+    await this.prisma.stockItem.update({
+      where: { id: stockItemId },
+      data: { archivedAt: new Date() },
+    });
+  }
+
+  async unarchive(
+    outletId: string,
+    stockItemId: string,
+    user: AuthenticatedUser,
+  ): Promise<void> {
+    await this.requireOutlet(this.prisma, outletId, user.businessId);
+
+    const existing = await this.prisma.stockItem.findFirst({
+      where: { id: stockItemId, businessId: user.businessId },
+      select: { id: true, archivedAt: true },
+    });
+
+    if (!existing) {
+      throw apiError(404, 'NOT_FOUND', 'Stock item not found');
+    }
+
+    if (existing.archivedAt === null) {
+      return;
+    }
+
+    await this.prisma.stockItem.update({
+      where: { id: stockItemId },
+      data: { archivedAt: null },
+    });
+  }
+
+  async delete(
+    outletId: string,
+    stockItemId: string,
+    user: AuthenticatedUser,
+  ): Promise<void> {
+    await this.requireOutlet(this.prisma, outletId, user.businessId);
+
+    await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.stockItem.findFirst({
+        where: { id: stockItemId, businessId: user.businessId },
+        select: { id: true, archivedAt: true },
+      });
+
+      if (!existing) {
+        throw apiError(404, 'NOT_FOUND', 'Stock item not found');
+      }
+
+      if (existing.archivedAt === null) {
+        throw apiError(
+          409,
+          'STOCK_NOT_ARCHIVED',
+          'Archive this stock item before deleting it permanently.',
+        );
+      }
+
+      const [
+        movementCount,
+        recipeLineCount,
+        poLineCount,
+        countLineCount,
+        wasteCount,
+        transferLineCount,
+        modifierCount,
+      ] = await Promise.all([
+        tx.stockMovement.count({ where: { stockItemId } }),
+        tx.recipeLine.count({ where: { stockItemId } }),
+        tx.purchaseOrderLine.count({ where: { stockItemId } }),
+        tx.stockCountLine.count({ where: { stockItemId } }),
+        tx.stockWaste.count({ where: { stockItemId } }),
+        tx.outletTransferLine.count({ where: { stockItemId } }),
+        tx.menuItemModifier.count({ where: { stockItemId } }),
+      ]);
+
+      if (
+        movementCount +
+          recipeLineCount +
+          poLineCount +
+          countLineCount +
+          wasteCount +
+          transferLineCount +
+          modifierCount >
+        0
+      ) {
+        throw apiError(
+          409,
+          'STOCK_IN_USE',
+          'This stock item has recorded movement or recipe history and cannot be permanently deleted. Keep it archived instead.',
+        );
+      }
+
+      await tx.stockItem.delete({ where: { id: stockItemId } });
+    });
   }
 
   async listMovements(

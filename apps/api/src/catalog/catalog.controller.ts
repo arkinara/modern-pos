@@ -6,6 +6,7 @@ import { Roles } from '../common/decorators/roles.decorator';
 import {
   CatalogService,
   type CategoryResponse,
+  type DuplicateMenuResponse,
   type MenuPageResponse,
   type MenuResponse,
   type OptionGroupResponse,
@@ -15,6 +16,7 @@ import { CatalogArchiveDto } from './dto/catalog-archive.dto';
 import { CategoryCreateDto } from './dto/category-create.dto';
 import { CategoryUpdateDto } from './dto/category-update.dto';
 import { MenuCreateDto } from './dto/menu-create.dto';
+import { MenuDuplicatesQueryDto } from './dto/menu-duplicates-query.dto';
 import { MenuImportDto } from './dto/menu-import.dto';
 import { MenuListQueryDto } from './dto/menu-list-query.dto';
 import { MenuOptionGroupsSetDto } from './dto/menu-option-groups-set.dto';
@@ -75,6 +77,15 @@ export class CatalogController {
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<MenuPageResponse> {
     return this.catalog.listMenu(outletId, query, user);
+  }
+
+  @Get('menu/duplicates')
+  listDuplicateMenus(
+    @Param('outletId') outletId: string,
+    @Query() query: MenuDuplicatesQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<DuplicateMenuResponse> {
+    return this.catalog.listDuplicateMenus(outletId, query, user);
   }
 
   @Roles(Role.OWNER)

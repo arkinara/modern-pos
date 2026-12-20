@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -7,8 +7,11 @@ import { MovementListQueryDto } from './dto/movement-list-query.dto';
 import { StockAdjustmentDto } from './dto/stock-adjustment.dto';
 import { StockChangeDto } from './dto/stock-change.dto';
 import { StockCreateDto } from './dto/stock-create.dto';
+import { StockDuplicatesQueryDto } from './dto/stock-duplicates-query.dto';
 import { StockListQueryDto } from './dto/stock-list-query.dto';
+import { StockUpdateDto } from './dto/stock-update.dto';
 import {
+  DuplicateStockResponse,
   MovementPageResponse,
   MovementResponse,
   StockPageResponse,
@@ -30,6 +33,16 @@ export class StockController {
     return this.stock.list(outletId, query, user);
   }
 
+  @Roles(Role.OWNER, Role.CASHIER)
+  @Get('duplicates')
+  duplicates(
+    @Param('outletId') outletId: string,
+    @Query() query: StockDuplicatesQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<DuplicateStockResponse> {
+    return this.stock.listDuplicates(outletId, query, user);
+  }
+
   @Roles(Role.OWNER)
   @Post()
   create(
@@ -38,6 +51,50 @@ export class StockController {
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<StockResponse> {
     return this.stock.create(outletId, dto, user);
+  }
+
+  @Roles(Role.OWNER)
+  @Patch(':stockItemId')
+  update(
+    @Param('outletId') outletId: string,
+    @Param('stockItemId') stockItemId: string,
+    @Body() dto: StockUpdateDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<StockResponse> {
+    return this.stock.update(outletId, stockItemId, dto, user);
+  }
+
+  @Roles(Role.OWNER)
+  @Post(':stockItemId/archive')
+  @HttpCode(204)
+  archive(
+    @Param('outletId') outletId: string,
+    @Param('stockItemId') stockItemId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<void> {
+    return this.stock.archive(outletId, stockItemId, user);
+  }
+
+  @Roles(Role.OWNER)
+  @Post(':stockItemId/unarchive')
+  @HttpCode(204)
+  unarchive(
+    @Param('outletId') outletId: string,
+    @Param('stockItemId') stockItemId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<void> {
+    return this.stock.unarchive(outletId, stockItemId, user);
+  }
+
+  @Roles(Role.OWNER)
+  @Delete(':stockItemId')
+  @HttpCode(204)
+  delete(
+    @Param('outletId') outletId: string,
+    @Param('stockItemId') stockItemId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<void> {
+    return this.stock.delete(outletId, stockItemId, user);
   }
 
   @Roles(Role.OWNER)

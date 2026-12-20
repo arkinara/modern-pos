@@ -791,3 +791,100 @@ test('stock write responses expose a null sourceReference', async () => {
 
   assert.equal(movement.sourceReference, null);
 });
+
+test('listDuplicates groups active stock items by normalized name and supports search', async () => {
+  const rows = [
+    {
+      id: '00000000-0000-4000-8000-000000000501',
+      businessId: BUSINESS_ID,
+      name: 'Coffee Beans',
+      baseUnit: 'g',
+      quantityScale: 0,
+      reorderThreshold: new Prisma.Decimal('5000'),
+      archivedAt: null,
+      createdAt: new Date('2026-01-01T00:00:00Z'),
+      balances: [{ quantity: new Prisma.Decimal('10000'), version: 1 }],
+    },
+    {
+      id: '00000000-0000-4000-8000-000000000502',
+      businessId: BUSINESS_ID,
+      name: '  coffee   beans ',
+      baseUnit: 'g',
+      quantityScale: 0,
+      reorderThreshold: new Prisma.Decimal('2000'),
+      archivedAt: null,
+      createdAt: new Date('2026-01-02T00:00:00Z'),
+      balances: [{ quantity: new Prisma.Decimal('500'), version: 1 }],
+    },
+    {
+      id: '00000000-0000-4000-8000-000000000503',
+      businessId: BUSINESS_ID,
+      name: 'Fresh Milk',
+      baseUnit: 'ml',
+      quantityScale: 0,
+      reorderThreshold: new Prisma.Decimal('4000'),
+      archivedAt: null,
+      createdAt: new Date('2026-01-03T00:00:00Z'),
+      balances: [{ quantity: new Prisma.Decimal('12000'), version: 1 }],
+    },
+  ];
+  const prisma = {
+    outlet: { findFirst: async () => ({ id: OUTLET_ID }) },
+    stockItem: { findMany: async () => rows },
+  } as unknown as PrismaService;
+  const service = new StockService(prisma);
+
+  const all = await service.listDuplicates(OUTLET_ID, {}, user());
+  assert.equal(all.totalGroups, 1);
+  assert.equal(all.totalItems, 2);
+  assert.equal(all.groups[0]?.normalizedName, 'coffee beans');
+  assert.equal(all.groups[0]?.count, 2);
+
+  const filtered = await service.listDuplicates(OUTLET_ID, { search: 'coffee' }, user());
+  assert.equal(filtered.totalGroups, 1);
+
+  const empty = await service.listDuplicates(OUTLET_ID, { search: 'milk' }, user());
+  assert.equal(empty.totalGroups, 0);
+});
+
+test('delete rejects active stock items and items with recorded history', async () => {
+  let archivedAt: Date | null = null;
+  let movementCount = 0;
+  let deleted = false;
+  const tx = {
+    stockItem: {
+      findFirst: async () => ({ id: ITEM_ID, archivedAt }),
+      delete: async () => {
+        deleted = true;
+      },
+    },
+    stockMovement: { count: async () => movementCount },
+    recipeLine: { count: async () => 0 },
+    purchaseOrderLine: { count: async () => 0 },
+    stockCountLine: { count: async () => 0 },
+    stockWaste: { count: async () => 0 },
+    outletTransferLine: { count: async () => 0 },
+    menuItemModifier: { count: async () => 0 },
+  };
+  const prisma = {
+    outlet: { findFirst: async () => ({ id: OUTLET_ID }) },
+    $transaction: async <T>(fn: (client: typeof tx) => Promise<T>) => fn(tx),
+  } as unknown as PrismaService;
+  const service = new StockService(prisma);
+
+  await assert.rejects(
+    () => service.delete(OUTLET_ID, ITEM_ID, user()),
+    (error: unknown) => error instanceof HttpException && error.getStatus() === 409,
+  );
+
+  archivedAt = new Date('2026-01-01T00:00:00Z');
+  movementCount = 2;
+  await assert.rejects(
+    () => service.delete(OUTLET_ID, ITEM_ID, user()),
+    (error: unknown) => error instanceof HttpException && error.getStatus() === 409,
+  );
+
+  movementCount = 0;
+  await service.delete(OUTLET_ID, ITEM_ID, user());
+  assert.equal(deleted, true);
+});

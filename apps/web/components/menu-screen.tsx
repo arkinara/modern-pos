@@ -10,6 +10,7 @@ import {
   ChevronRight,
   CircleAlert,
   CircleCheck,
+  Copy,
   FolderTree,
   Layers,
   Link2,
@@ -36,6 +37,7 @@ import { Drawer } from '@/components/ui/drawer';
 import {
   api,
   deleteMenu,
+  listDuplicateMenus,
   listOptionGroups,
   setMenuOptionGroups,
   unarchiveMenu,
@@ -188,10 +190,19 @@ export function MenuScreen() {
     retry: 1,
   });
 
+  const duplicatesQuery = useQuery({
+    queryKey: ['catalog-menu-duplicates', outletId],
+    queryFn: () => listDuplicateMenus(outletId as string),
+    enabled: outletId !== null,
+    retry: 1,
+  });
+
   const activeCategoryId =
     subCategoryFilter !== 'ALL'
       ? subCategoryFilter
-      : categoryFilter !== 'ALL' && categoryFilter !== 'ARCHIVED'
+      : categoryFilter !== 'ALL' &&
+          categoryFilter !== 'ARCHIVED' &&
+          categoryFilter !== 'DUPLICATES'
         ? categoryFilter
         : undefined;
 
@@ -287,38 +298,72 @@ export function MenuScreen() {
   }
 
   const isArchivedView = categoryFilter === 'ARCHIVED';
+  const isDuplicatesView = categoryFilter === 'DUPLICATES';
   const instantQuery = search.trim().toLowerCase();
-  const filteredItems = menuItems.filter((item) => {
-    if (isArchivedView) {
-      if (!item.archived) {
-        return false;
-      }
-    } else if (item.archived) {
-      return false;
-    }
-    if (instantQuery) {
-      const inName = item.name.toLowerCase().includes(instantQuery);
-      const inCode = item.code?.toLowerCase().includes(instantQuery) ?? false;
-      const inDesc = item.description.toLowerCase().includes(instantQuery);
-      if (!inName && !inCode && !inDesc) {
-        return false;
-      }
-    }
-    if (isArchivedView) {
+
+  const allDuplicateGroups = duplicatesQuery.data?.groups ?? [];
+  const totalDuplicateGroups = duplicatesQuery.data?.totalGroups ?? 0;
+  const totalDuplicateItems = duplicatesQuery.data?.totalItems ?? 0;
+
+  const filteredDuplicateGroups = allDuplicateGroups.filter((group) => {
+    if (!instantQuery) {
       return true;
     }
-    if (subCategoryFilter !== 'ALL') {
-      return item.categoryId === subCategoryFilter;
-    }
-    if (categoryFilter === 'ALL') {
-      return true;
-    }
-    if (item.categoryId === categoryFilter) {
-      return true;
-    }
-    const cat = categoriesById.get(item.categoryId);
-    return cat ? cat.parentId === categoryFilter : false;
+    return group.items.some(
+      (item) =>
+        item.name.toLowerCase().includes(instantQuery) ||
+        (item.code?.toLowerCase().includes(instantQuery) ?? false) ||
+        item.description.toLowerCase().includes(instantQuery),
+    );
   });
+
+  const duplicateItems: ExtendedMenu[] = [];
+  const duplicateGroupStartById = new Map<string, { displayName: string; count: number }>();
+  for (const group of filteredDuplicateGroups) {
+    group.items.forEach((item, index) => {
+      duplicateItems.push(item as ExtendedMenu);
+      if (index === 0) {
+        duplicateGroupStartById.set(item.id, {
+          displayName: group.displayName,
+          count: group.count,
+        });
+      }
+    });
+  }
+
+  const filteredItems = isDuplicatesView
+    ? duplicateItems
+    : menuItems.filter((item) => {
+        if (isArchivedView) {
+          if (!item.archived) {
+            return false;
+          }
+        } else if (item.archived) {
+          return false;
+        }
+        if (instantQuery) {
+          const inName = item.name.toLowerCase().includes(instantQuery);
+          const inCode = item.code?.toLowerCase().includes(instantQuery) ?? false;
+          const inDesc = item.description.toLowerCase().includes(instantQuery);
+          if (!inName && !inCode && !inDesc) {
+            return false;
+          }
+        }
+        if (isArchivedView) {
+          return true;
+        }
+        if (subCategoryFilter !== 'ALL') {
+          return item.categoryId === subCategoryFilter;
+        }
+        if (categoryFilter === 'ALL') {
+          return true;
+        }
+        if (item.categoryId === categoryFilter) {
+          return true;
+        }
+        const cat = categoriesById.get(item.categoryId);
+        return cat ? cat.parentId === categoryFilter : false;
+      });
 
   const archivedCount = menuItems.filter((item) => item.archived).length;
   const activeMenuCount = menuItems.length - archivedCount;
@@ -330,20 +375,24 @@ export function MenuScreen() {
         )
       : activeMenuCount;
   const initialLoading = categoriesQuery.isPending || menuQuery.isPending;
-  const loadError = categoriesQuery.isError || menuQuery.isError;
+  const loadError =
+    categoriesQuery.isError || menuQuery.isError || (isDuplicatesView && duplicatesQuery.isError);
 
   const activeFilterLabel = isArchivedView
     ? 'Archived'
-    : subCategoryFilter !== 'ALL'
-      ? (categoryNames.get(subCategoryFilter) ?? 'Selected sub-category')
-      : categoryFilter !== 'ALL'
-        ? (categoriesById.get(categoryFilter)?.name ?? 'Selected category')
-        : 'All menu';
+    : isDuplicatesView
+      ? 'Duplicate menu'
+      : subCategoryFilter !== 'ALL'
+        ? (categoryNames.get(subCategoryFilter) ?? 'Selected sub-category')
+        : categoryFilter !== 'ALL'
+          ? (categoriesById.get(categoryFilter)?.name ?? 'Selected category')
+          : 'All menu';
 
   function reloadCatalog(): void {
     setFeedback(null);
     void queryClient.invalidateQueries({ queryKey: ['catalog-categories', outletId] });
     void queryClient.invalidateQueries({ queryKey: ['catalog-menu', outletId] });
+    void queryClient.invalidateQueries({ queryKey: ['catalog-menu-duplicates', outletId] });
   }
 
   function openCreateForm(): void {
@@ -428,6 +477,7 @@ export function MenuScreen() {
       await setMenuOptionGroups(outletId, savedMenuId, values.optionGroupIds);
 
       await queryClient.invalidateQueries({ queryKey: ['catalog-menu', outletId] });
+      await queryClient.invalidateQueries({ queryKey: ['catalog-menu-duplicates', outletId] });
       await queryClient.invalidateQueries({ queryKey: ['catalog-categories', outletId] });
       await queryClient.invalidateQueries({ queryKey: ['option-groups', outletId] });
       setFeedback({
@@ -470,6 +520,7 @@ export function MenuScreen() {
     try {
       await api.archiveMenu(outletId, archiveTarget.id, archiveTarget.revision);
       await queryClient.invalidateQueries({ queryKey: ['catalog-menu', outletId] });
+      await queryClient.invalidateQueries({ queryKey: ['catalog-menu-duplicates', outletId] });
       setFeedback({
         tone: 'success',
         message: `"${archiveTarget.name}" archived. Its record and sales history stay readable.`,
@@ -496,6 +547,7 @@ export function MenuScreen() {
     try {
       await unarchiveMenu(outletId, item.id, item.revision);
       await queryClient.invalidateQueries({ queryKey: ['catalog-menu', outletId] });
+      await queryClient.invalidateQueries({ queryKey: ['catalog-menu-duplicates', outletId] });
       setFeedback({
         tone: 'success',
         message: `Restored "${item.name}" to the active menu.`,
@@ -515,7 +567,8 @@ export function MenuScreen() {
     if (!outletId || !canEdit || selectedIds.size === 0) {
       return;
     }
-    const targets = menuItems.filter((item) => selectedIds.has(item.id) && !item.archived);
+    const sourceItems = isDuplicatesView ? duplicateItems : menuItems;
+    const targets = sourceItems.filter((item) => selectedIds.has(item.id) && !item.archived);
     if (targets.length === 0) {
       setBulkArchiveConfirmOpen(false);
       return;
@@ -529,6 +582,7 @@ export function MenuScreen() {
         archivedCountDone += 1;
       }
       await queryClient.invalidateQueries({ queryKey: ['catalog-menu', outletId] });
+      await queryClient.invalidateQueries({ queryKey: ['catalog-menu-duplicates', outletId] });
       await queryClient.invalidateQueries({ queryKey: ['catalog-categories', outletId] });
       setSelectedIds(new Set());
       setBulkArchiveConfirmOpen(false);
@@ -538,6 +592,7 @@ export function MenuScreen() {
       });
     } catch (error) {
       await queryClient.invalidateQueries({ queryKey: ['catalog-menu', outletId] });
+      await queryClient.invalidateQueries({ queryKey: ['catalog-menu-duplicates', outletId] });
       setBulkArchiveConfirmOpen(false);
       setFeedback({
         tone: 'error',
@@ -564,6 +619,7 @@ export function MenuScreen() {
         await unarchiveMenu(outletId, item.id, item.revision);
       }
       await queryClient.invalidateQueries({ queryKey: ['catalog-menu', outletId] });
+      await queryClient.invalidateQueries({ queryKey: ['catalog-menu-duplicates', outletId] });
       setSelectedIds(new Set());
       setFeedback({
         tone: 'success',
@@ -590,6 +646,7 @@ export function MenuScreen() {
       const targetName = deleteTarget.name;
       await deleteMenu(outletId, deleteTarget.id);
       await queryClient.invalidateQueries({ queryKey: ['catalog-menu', outletId] });
+      await queryClient.invalidateQueries({ queryKey: ['catalog-menu-duplicates', outletId] });
       await queryClient.invalidateQueries({ queryKey: ['catalog-categories', outletId] });
       await queryClient.invalidateQueries({ queryKey: ['option-groups', outletId] });
       setSelectedIds((curr) => {
@@ -639,6 +696,7 @@ export function MenuScreen() {
         }
       }
       await queryClient.invalidateQueries({ queryKey: ['catalog-menu', outletId] });
+      await queryClient.invalidateQueries({ queryKey: ['catalog-menu-duplicates', outletId] });
       await queryClient.invalidateQueries({ queryKey: ['catalog-categories', outletId] });
       await queryClient.invalidateQueries({ queryKey: ['option-groups', outletId] });
       setSelectedIds(new Set());
@@ -677,6 +735,7 @@ export function MenuScreen() {
         revision: variant.revision,
       });
       await queryClient.invalidateQueries({ queryKey: ['catalog-menu', outletId] });
+      await queryClient.invalidateQueries({ queryKey: ['catalog-menu-duplicates', outletId] });
     } catch (error) {
       setFeedback({
         tone: 'error',
@@ -709,6 +768,7 @@ export function MenuScreen() {
         }
       }
       await queryClient.invalidateQueries({ queryKey: ['catalog-menu', outletId] });
+      await queryClient.invalidateQueries({ queryKey: ['catalog-menu-duplicates', outletId] });
     } catch (error) {
       setFeedback({
         tone: 'error',
@@ -728,7 +788,8 @@ export function MenuScreen() {
     setFeedback(null);
     let updatedCount = 0;
     try {
-      const targets = menuItems.filter((item) => selectedIds.has(item.id));
+      const sourceItems = isDuplicatesView ? duplicateItems : menuItems;
+      const targets = sourceItems.filter((item) => selectedIds.has(item.id));
       for (const item of targets) {
         for (const variant of item.variants) {
           if (variant.enabled !== nextEnabled) {
@@ -744,6 +805,7 @@ export function MenuScreen() {
         updatedCount += 1;
       }
       await queryClient.invalidateQueries({ queryKey: ['catalog-menu', outletId] });
+      await queryClient.invalidateQueries({ queryKey: ['catalog-menu-duplicates', outletId] });
       setSelectedIds(new Set());
       setFeedback({
         tone: 'success',
@@ -774,6 +836,10 @@ export function MenuScreen() {
   }
 
   function clearCategorySelection(): void {
+    if (categoryFilter === 'DUPLICATES' || categoryFilter === 'ARCHIVED') {
+      setSelectedIds(new Set());
+      setLastSelectedId(null);
+    }
     setCategoryFilter('ALL');
     setSubCategoryFilter('ALL');
   }
@@ -888,7 +954,7 @@ export function MenuScreen() {
   }
 
   if (loadError) {
-    const error = categoriesQuery.error ?? menuQuery.error;
+    const error = categoriesQuery.error ?? menuQuery.error ?? duplicatesQuery.error;
     return (
       <div className="flex w-full flex-col gap-6">
         <header>
@@ -1027,9 +1093,46 @@ export function MenuScreen() {
               ) : null}
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant={isDuplicatesView ? 'primary' : 'outline'}
+                size="sm"
+                aria-pressed={isDuplicatesView}
+                onClick={() => {
+                  if (isDuplicatesView) {
+                    clearCategorySelection();
+                  } else {
+                    setCategoryFilter('DUPLICATES');
+                    setSubCategoryFilter('ALL');
+                    setSelectedIds(new Set());
+                    setLastSelectedId(null);
+                  }
+                }}
+              >
+                <Copy aria-hidden="true" className="size-3.5" />
+                <span>Find duplicates</span>
+                {totalDuplicateGroups > 0 ? (
+                  <span
+                    className={cn(
+                      'pos-tabular rounded-full px-1.5 py-0.25 text-[0.7rem] font-semibold',
+                      isDuplicatesView
+                        ? 'bg-surface/20 text-current'
+                        : 'bg-warning-soft text-warning',
+                    )}
+                  >
+                    {totalDuplicateGroups}
+                  </span>
+                ) : null}
+              </Button>
               <p className="pos-tabular text-xs font-medium text-muted">
-                {filteredItems.length} {filteredItems.length === 1 ? 'item' : 'items'} in{' '}
-                <span className="text-text">{activeFilterLabel}</span>
+                {isDuplicatesView
+                  ? `${filteredDuplicateGroups.length} duplicate ${filteredDuplicateGroups.length === 1 ? 'group' : 'groups'} (${filteredItems.length} ${filteredItems.length === 1 ? 'item' : 'items'})`
+                  : (
+                      <>
+                        {filteredItems.length} {filteredItems.length === 1 ? 'item' : 'items'} in{' '}
+                        <span className="text-text">{activeFilterLabel}</span>
+                      </>
+                    )}
               </p>
               {categoryFilter !== 'ALL' || subCategoryFilter !== 'ALL' ? (
                 <button
@@ -1062,6 +1165,7 @@ export function MenuScreen() {
                   {cat.name}
                 </option>
               ))}
+              <option value="DUPLICATES">Duplicates ({totalDuplicateItems})</option>
               <option value="ARCHIVED">Archived ({archivedCount})</option>
             </select>
             <select
@@ -1266,7 +1370,33 @@ export function MenuScreen() {
                 );
               })}
 
-              <div className="mt-2 border-t border-border pt-2">
+              <div className="mt-2 flex flex-col gap-0.5 border-t border-border pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isDuplicatesView) {
+                      clearCategorySelection();
+                    } else {
+                      setCategoryFilter('DUPLICATES');
+                      setSubCategoryFilter('ALL');
+                      setSelectedIds(new Set());
+                      setLastSelectedId(null);
+                    }
+                  }}
+                  aria-current={isDuplicatesView ? 'true' : undefined}
+                  className={cn(
+                    'flex min-h-10 w-full cursor-pointer items-center justify-between gap-2 rounded-control px-2.5 text-left text-sm transition-colors',
+                    isDuplicatesView
+                      ? 'bg-warning-soft font-semibold text-warning'
+                      : 'text-muted hover:bg-surface-muted hover:text-text',
+                  )}
+                >
+                  <span className="flex items-center gap-2">
+                    <Copy aria-hidden="true" className="size-3.5 shrink-0" />
+                    <span>Duplicates</span>
+                  </span>
+                  <span className="pos-tabular shrink-0 text-xs">{totalDuplicateItems}</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -1276,6 +1406,7 @@ export function MenuScreen() {
                       setCategoryFilter('ARCHIVED');
                       setSubCategoryFilter('ALL');
                       setSelectedIds(new Set());
+                      setLastSelectedId(null);
                     }
                   }}
                   aria-current={isArchivedView ? 'true' : undefined}
@@ -1298,19 +1429,33 @@ export function MenuScreen() {
 
           {/* Right Modern Dense List */}
           <div className="flex min-w-0 flex-col">
-            {filteredItems.length === 0 ? (
+            {isDuplicatesView && duplicatesQuery.isPending ? (
+              <div className="space-y-3 p-4" aria-busy="true" role="status">
+                <div className="h-11 animate-pulse rounded-control bg-surface-muted" />
+                <div className="h-11 animate-pulse rounded-control bg-surface-muted" />
+                <div className="h-11 animate-pulse rounded-control bg-surface-muted" />
+              </div>
+            ) : filteredItems.length === 0 ? (
               <div className="flex flex-col items-center justify-center gap-3 px-6 py-14 text-center">
                 <p className="text-base font-semibold text-text">
-                  {search.trim() || categoryFilter !== 'ALL' || subCategoryFilter !== 'ALL'
-                    ? 'No matching products'
-                    : 'No products yet'}
+                  {isDuplicatesView
+                    ? search.trim()
+                      ? 'No matching duplicate products'
+                      : 'No duplicate products found'
+                    : search.trim() || categoryFilter !== 'ALL' || subCategoryFilter !== 'ALL'
+                      ? 'No matching products'
+                      : 'No products yet'}
                 </p>
                 <p className="max-w-sm text-sm text-muted">
-                  {search.trim() || categoryFilter !== 'ALL' || subCategoryFilter !== 'ALL'
-                    ? 'Try a different search term or pick another category.'
-                    : canEdit
-                      ? 'Add your first product or import a menu spreadsheet.'
-                      : 'No menu products are available for this outlet.'}
+                  {isDuplicatesView
+                    ? search.trim()
+                      ? 'Try a different search term or clear the search to view all duplicates.'
+                      : 'All active menu items in this outlet have unique names.'
+                    : search.trim() || categoryFilter !== 'ALL' || subCategoryFilter !== 'ALL'
+                      ? 'Try a different search term or pick another category.'
+                      : canEdit
+                        ? 'Add your first product or import a menu spreadsheet.'
+                        : 'No menu products are available for this outlet.'}
                 </p>
                 <div className="mt-1 flex flex-wrap justify-center gap-2">
                   {search.trim() || categoryFilter !== 'ALL' || subCategoryFilter !== 'ALL' ? (
@@ -1336,6 +1481,19 @@ export function MenuScreen() {
               </div>
             ) : (
               <div className="overflow-x-auto">
+                {isDuplicatesView ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-warning-soft/50 px-4 py-2.5 text-xs text-text">
+                    <span>
+                      Comparing{' '}
+                      <strong className="font-semibold">
+                        {filteredDuplicateGroups.length} duplicate{' '}
+                        {filteredDuplicateGroups.length === 1 ? 'name' : 'names'}
+                      </strong>{' '}
+                      across {filteredItems.length} active items. Archive extra copies individually
+                      or select multiple rows to bulk archive.
+                    </span>
+                  </div>
+                ) : null}
                 <table className="w-full border-collapse text-left text-sm">
                   <caption className="sr-only">
                     Menu items in {activeFilterLabel} ({filteredItems.length} items)
@@ -1378,9 +1536,26 @@ export function MenuScreen() {
                       const anyTracked = item.variants.some((v) => v.stockPolicy === 'TRACKED');
                       const isToggling = togglingId === item.id;
                       const primaryVariant = item.variants[0];
+                      const groupHeader = isDuplicatesView
+                        ? duplicateGroupStartById.get(item.id)
+                        : undefined;
 
                       return (
                         <Fragment key={item.id}>
+                          {groupHeader ? (
+                            <tr className="bg-surface-tint/90">
+                              <td
+                                colSpan={canEdit ? 6 : 5}
+                                className="px-4 py-2 text-xs font-semibold text-text"
+                              >
+                                <div className="flex items-center gap-2">
+                                  <Copy aria-hidden="true" className="size-3.5 text-warning" />
+                                  <span>{groupHeader.displayName}</span>
+                                  <Badge tone="warning">{groupHeader.count} duplicates</Badge>
+                                </div>
+                              </td>
+                            </tr>
+                          ) : null}
                           <tr className="group transition-colors hover:bg-surface-tint/70">
                             {canEdit ? (
                               <td className="px-4 py-3 align-middle">
@@ -1705,14 +1880,14 @@ export function MenuScreen() {
               : null}
 
             {/* List footer: Load more + Back to top */}
-            {menuQuery.hasNextPage || filteredItems.length > 0 ? (
+            {(!isDuplicatesView && menuQuery.hasNextPage) || filteredItems.length > 0 ? (
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3">
                 <span className="pos-tabular text-xs text-muted">
                   Showing {filteredItems.length}{' '}
                   {filteredItems.length === 1 ? 'item' : 'items'}
                 </span>
                 <div className="flex flex-wrap items-center gap-2">
-                  {menuQuery.hasNextPage ? (
+                  {!isDuplicatesView && menuQuery.hasNextPage ? (
                     <Button
                       type="button"
                       variant="outline"
@@ -1836,6 +2011,7 @@ export function MenuScreen() {
           });
           void queryClient.invalidateQueries({ queryKey: ['catalog-categories', outletId] });
           void queryClient.invalidateQueries({ queryKey: ['catalog-menu', outletId] });
+          void queryClient.invalidateQueries({ queryKey: ['catalog-menu-duplicates', outletId] });
         }}
       />
 

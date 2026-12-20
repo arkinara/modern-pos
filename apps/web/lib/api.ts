@@ -207,6 +207,56 @@ export function deleteMenu(outletId: string, menuId: string): Promise<void> {
   return authedJsonRequest<void>(`/v1/outlets/${outletId}/menu/${menuId}`, 'DELETE');
 }
 
+export interface DuplicateMenuItem {
+  id: string;
+  code: string | null;
+  name: string;
+  description: string;
+  categoryId: string;
+  taxable: boolean;
+  serviceChargeable: boolean;
+  revision: number;
+  archived: boolean;
+  variants: {
+    id: string;
+    name: string;
+    priceMinor: number;
+    stockPolicy: 'UNTRACKED' | 'TRACKED';
+    revision: number;
+    enabled: boolean;
+    availableUnits: number | null;
+  }[];
+  optionGroups: OptionGroup[];
+}
+
+export interface DuplicateMenuGroup {
+  normalizedName: string;
+  displayName: string;
+  count: number;
+  items: DuplicateMenuItem[];
+}
+
+export interface DuplicateMenuResponse {
+  groups: DuplicateMenuGroup[];
+  totalGroups: number;
+  totalItems: number;
+}
+
+export function listDuplicateMenus(
+  outletId: string,
+  search?: string,
+): Promise<DuplicateMenuResponse> {
+  const params = new URLSearchParams();
+  if (search?.trim()) {
+    params.set('search', search.trim());
+  }
+  const suffix = params.size > 0 ? `?${params.toString()}` : '';
+  return authedJsonRequest<DuplicateMenuResponse>(
+    `/v1/outlets/${outletId}/menu/duplicates${suffix}`,
+    'GET',
+  );
+}
+
 export interface OptionGroupOption {
   id: string;
   name: string;
@@ -293,4 +343,67 @@ export function setMenuOptionGroups(
     'PUT',
     { optionGroupIds },
   );
+}
+
+export interface StockItemSummary {
+  id: string;
+  name: string;
+  baseUnit: 'g' | 'ml' | 'each';
+  quantityScale: number;
+  reorderThreshold: string;
+  quantity: string;
+  version: number;
+  archived?: boolean;
+}
+
+export interface DuplicateStockGroup {
+  normalizedName: string;
+  displayName: string;
+  count: number;
+  items: StockItemSummary[];
+}
+
+export interface DuplicateStockResponse {
+  groups: DuplicateStockGroup[];
+  totalGroups: number;
+  totalItems: number;
+}
+
+export function listDuplicateStock(
+  outletId: string,
+  search?: string,
+): Promise<DuplicateStockResponse> {
+  const params = new URLSearchParams();
+  if (search?.trim()) {
+    params.set('search', search.trim());
+  }
+  const suffix = params.size > 0 ? `?${params.toString()}` : '';
+  return authedJsonRequest<DuplicateStockResponse>(
+    `/v1/outlets/${outletId}/stock/duplicates${suffix}`,
+    'GET',
+  );
+}
+
+export function updateStockItem(
+  outletId: string,
+  stockItemId: string,
+  payload: { name: string; reorderThreshold: string },
+): Promise<StockItemSummary> {
+  return authedJsonRequest<StockItemSummary>(
+    `/v1/outlets/${outletId}/stock/${stockItemId}`,
+    'PATCH',
+    payload,
+  );
+}
+
+export function archiveStockItem(outletId: string, stockItemId: string): Promise<void> {
+  return authedJsonRequest<void>(`/v1/outlets/${outletId}/stock/${stockItemId}/archive`, 'POST');
+}
+
+export function unarchiveStockItem(outletId: string, stockItemId: string): Promise<void> {
+  return authedJsonRequest<void>(`/v1/outlets/${outletId}/stock/${stockItemId}/unarchive`, 'POST');
+}
+
+export function deleteStockItem(outletId: string, stockItemId: string): Promise<void> {
+  return authedJsonRequest<void>(`/v1/outlets/${outletId}/stock/${stockItemId}`, 'DELETE');
 }

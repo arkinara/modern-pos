@@ -7,6 +7,7 @@ import { CategoryCreateDto } from './dto/category-create.dto';
 import { CategoryUpdateDto } from './dto/category-update.dto';
 import { CatalogArchiveDto } from './dto/catalog-archive.dto';
 import { MenuCreateDto } from './dto/menu-create.dto';
+import { MenuDuplicatesQueryDto } from './dto/menu-duplicates-query.dto';
 import { MenuImportDto } from './dto/menu-import.dto';
 import { MenuListQueryDto } from './dto/menu-list-query.dto';
 import { MenuOptionGroupsSetDto } from './dto/menu-option-groups-set.dto';
@@ -73,6 +74,19 @@ export interface MenuResponse {
 export interface MenuPageResponse {
   items: MenuResponse[];
   nextCursor: string | null;
+}
+
+export interface DuplicateMenuGroupResponse {
+  normalizedName: string;
+  displayName: string;
+  count: number;
+  items: MenuResponse[];
+}
+
+export interface DuplicateMenuResponse {
+  groups: DuplicateMenuGroupResponse[];
+  totalGroups: number;
+  totalItems: number;
 }
 
 type MenuRecord = Prisma.MenuItemGetPayload<{
@@ -316,6 +330,112 @@ export class CatalogService {
         this.toMenu(row, availability, optionGroupsByMenu.get(row.id) ?? []),
       ),
       nextCursor: hasMore ? (page[page.length - 1]?.id ?? null) : null,
+    };
+  }
+
+  async listDuplicateMenus(
+    outletId: string,
+    query: MenuDuplicatesQueryDto,
+    user: AuthenticatedUser,
+  ): Promise<DuplicateMenuResponse> {
+    await this.requireOutlet(outletId, user.businessId);
+
+    const isOwner = user.role === Role.OWNER;
+    const search = query.search?.trim().toLowerCase() ?? '';
+
+    const variantScope = isOwner
+      ? { outletMenus: { some: { outletId } } }
+      : { active: true, outletMenus: { some: { outletId, enabled: true } } };
+
+    const rows = await this.prisma.menuItem.findMany({
+      where: {
+        businessId: user.businessId,
+        archivedAt: null,
+        variants: { some: variantScope },
+        ...(isOwner ? {} : { category: { archivedAt: null } }),
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      include: {
+        variants: {
+          where: variantScope,
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          include: {
+            outletMenus: { where: { outletId }, select: { outletId: true, enabled: true } },
+          },
+        },
+      },
+    });
+
+    const grouped = new Map<string, MenuRecord[]>();
+    for (const row of rows) {
+      const normalized = row.name.trim().replace(/\s+/g, ' ').toLowerCase();
+      if (!normalized) {
+        continue;
+      }
+      const list = grouped.get(normalized) ?? [];
+      list.push(row);
+      grouped.set(normalized, list);
+    }
+
+    const duplicateEntries: [string, MenuRecord[]][] = [];
+    for (const [normalizedName, groupRows] of grouped.entries()) {
+      if (groupRows.length < 2) {
+        continue;
+      }
+      if (search) {
+        const matchesGroup = groupRows.some(
+          (row) =>
+            row.name.toLowerCase().includes(search) ||
+            (row.code?.toLowerCase().includes(search) ?? false) ||
+            row.description.toLowerCase().includes(search),
+        );
+        if (!matchesGroup) {
+          continue;
+        }
+      }
+      groupRows.sort((a, b) => {
+        const codeA = a.code ?? '\uffff';
+        const codeB = b.code ?? '\uffff';
+        const byCode = codeA.localeCompare(codeB);
+        if (byCode !== 0) {
+          return byCode;
+        }
+        const byCreated = a.createdAt.getTime() - b.createdAt.getTime();
+        if (byCreated !== 0) {
+          return byCreated;
+        }
+        return a.id.localeCompare(b.id);
+      });
+      duplicateEntries.push([normalizedName, groupRows]);
+    }
+
+    duplicateEntries.sort(([a], [b]) => a.localeCompare(b));
+
+    const allDuplicateRows = duplicateEntries.flatMap(([, groupRows]) => groupRows);
+    const availability = await this.loadAvailability(
+      outletId,
+      allDuplicateRows.flatMap((row) => row.variants),
+    );
+    const optionGroupsByMenu = await this.loadOptionGroupsForMenus(
+      allDuplicateRows.map((row) => row.id),
+      isOwner,
+    );
+
+    const groups: DuplicateMenuGroupResponse[] = duplicateEntries.map(
+      ([normalizedName, groupRows]) => ({
+        normalizedName,
+        displayName: groupRows[0]!.name.trim(),
+        count: groupRows.length,
+        items: groupRows.map((row) =>
+          this.toMenu(row, availability, optionGroupsByMenu.get(row.id) ?? []),
+        ),
+      }),
+    );
+
+    return {
+      groups,
+      totalGroups: groups.length,
+      totalItems: allDuplicateRows.length,
     };
   }
 

@@ -567,3 +567,74 @@ test('a tracked variant with no published recipe reports zero availability', asy
 
   assert.equal(page.items[0]?.variants[0]?.availableUnits, 0);
 });
+
+test('listDuplicateMenus groups active menu items by normalized name and supports search', async () => {
+  const duplicateA = {
+    ...menuRecord(1, null),
+    id: '00000000-0000-4000-8000-000000000101',
+    code: 'JBP01',
+    name: 'Jagung Bakar Pedas',
+    description: 'Snack variant',
+    createdAt: new Date('2026-01-02T00:00:00Z'),
+  };
+  const duplicateB = {
+    ...menuRecord(1, null),
+    id: '00000000-0000-4000-8000-000000000102',
+    code: 'JBP',
+    name: '  jagung   bakar pedas ',
+    description: 'Topping variant',
+    createdAt: new Date('2026-01-01T00:00:00Z'),
+  };
+  const uniqueItem = {
+    ...menuRecord(1, null),
+    id: '00000000-0000-4000-8000-000000000103',
+    code: 'CUR',
+    name: 'Curry',
+    description: '',
+    createdAt: new Date('2026-01-03T00:00:00Z'),
+  };
+
+  let capturedWhere: Record<string, unknown> | undefined;
+  const { prisma } = fakePrisma({
+    menuItem: {
+      findMany: async (args: { where?: Record<string, unknown> }) => {
+        capturedWhere = args.where;
+        return [duplicateA, duplicateB, uniqueItem];
+      },
+      findFirst: async () => duplicateA,
+      create: async () => duplicateA,
+      updateMany: async () => ({ count: 1 }),
+    },
+    menuItemOptionGroup: {
+      findMany: async () => [],
+    },
+  });
+  const service = new CatalogService(prisma);
+
+  const allDuplicates = await service.listDuplicateMenus(OUTLET_ID, {}, user(Role.OWNER));
+  assert.equal(capturedWhere?.archivedAt, null);
+  assert.equal(allDuplicates.totalGroups, 1);
+  assert.equal(allDuplicates.totalItems, 2);
+  assert.equal(allDuplicates.groups[0]?.normalizedName, 'jagung bakar pedas');
+  assert.equal(allDuplicates.groups[0]?.count, 2);
+  assert.deepEqual(
+    allDuplicates.groups[0]?.items.map((item) => item.code),
+    ['JBP', 'JBP01'],
+  );
+
+  const filteredByCode = await service.listDuplicateMenus(
+    OUTLET_ID,
+    { search: 'JBP01' },
+    user(Role.OWNER),
+  );
+  assert.equal(filteredByCode.totalGroups, 1);
+  assert.equal(filteredByCode.totalItems, 2);
+
+  const noMatch = await service.listDuplicateMenus(
+    OUTLET_ID,
+    { search: 'Curry' },
+    user(Role.OWNER),
+  );
+  assert.equal(noMatch.totalGroups, 0);
+  assert.equal(noMatch.totalItems, 0);
+});
